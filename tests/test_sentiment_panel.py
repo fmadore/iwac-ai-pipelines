@@ -406,7 +406,23 @@ def test_rewriting_identical_values_is_a_no_op(property_ids, good_result):
     values = sentiment_run.build_property_values(
         member, good_result, property_ids
     )
-    stored = {"o:id": 7, **values}
+    # What Omeka actually returns: resource values carry @id, display_title
+    # and url, and every value the vocabulary's own label.
+    stored = {"o:id": 7}
+    for term, term_values in values.items():
+        served = []
+        for value in term_values:
+            value = {**value, "property_label": f"Label of {term}"}
+            if "value_resource_id" in value:
+                rid = value["value_resource_id"]
+                value.update({
+                    "@id": f"{BASE_URL}/items/{rid}",
+                    "display_title": f"Item {rid}",
+                    "url": f"/s/site/item/{rid}",
+                })
+                value.pop("value_resource_name")
+            served.append(value)
+        stored[term] = served
 
     class FakeClient:
         base_url = BASE_URL

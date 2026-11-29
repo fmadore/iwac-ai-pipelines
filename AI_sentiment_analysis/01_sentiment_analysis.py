@@ -349,6 +349,28 @@ def build_property_values(
     return values
 
 
+def _comparable(value: Dict[str, Any]) -> Tuple[Any, ...]:
+    """The part of an Omeka value that says what it asserts.
+
+    Omeka returns resource values with ``@id``, ``display_title`` and ``url``,
+    and the vocabulary's own ``property_label``; none of that is in what
+    :func:`build_property_values` builds, so whole dicts never compare equal.
+    """
+    if value.get("value_resource_id") is not None:
+        return (value.get("type"), bool(value.get("is_public", True)), int(value["value_resource_id"]))
+    return (
+        value.get("type"),
+        bool(value.get("is_public", True)),
+        value.get("@value"),
+        value.get("@language"),
+    )
+
+
+def same_values(stored: Optional[List[Dict[str, Any]]], proposed: List[Dict[str, Any]]) -> bool:
+    """Whether a property already holds exactly the proposed values."""
+    return [_comparable(v) for v in stored or []] == [_comparable(v) for v in proposed]
+
+
 def update_item_sentiment(
     client: OmekaClient,
     item_id: int,
@@ -384,7 +406,7 @@ def update_item_sentiment(
         for term, values in build_property_values(
             member, result, property_ids
         ).items():
-            if item_data.get(term) != values:
+            if not same_values(item_data.get(term), values):
                 item_data[term] = values
                 modified = True
 
