@@ -83,6 +83,11 @@ OCR_REQUEST_OPTIONS: Dict[str, Any] = {
 PRICE_PER_1000_PAGES = 4.0
 BATCH_PRICE_PER_1000_PAGES = 2.0
 
+#: HTTP deadline for one Mistral request (upload, signed URL, OCR). A part can
+#: run to the API's page limit, so the deadline is generous; the point is that it
+#: is finite, as for the Gemini and Claude clients.
+OCR_REQUEST_TIMEOUT_SECONDS = 1800.0
+
 #: Batch job states after which nothing more will happen.
 BATCH_TERMINAL_STATUSES = frozenset({"SUCCESS", "FAILED", "TIMEOUT_EXCEEDED", "CANCELLED"})
 
@@ -494,7 +499,7 @@ class MistralOcrClient:
     ) -> None:
         from mistralai.client import Mistral  # local import: keeps CI import-light
 
-        self.client = Mistral(api_key=api_key)
+        self.client = Mistral(api_key=api_key, timeout_ms=int(OCR_REQUEST_TIMEOUT_SECONDS * 1000))
         self.model = model
         self.logger = logger or LOGGER
         self.rate_limiter = RateLimiter(requests_per_minute, logger=self.logger)
@@ -534,6 +539,7 @@ class MistralOcrClient:
                 if not uploaded or not uploaded.id:
                     raise RuntimeError("File upload returned no id")
                 uploaded_id = uploaded.id
+            if signed_url is None:
                 signed_url = self.client.files.get_signed_url(file_id=uploaded_id).url
 
             self.rate_limiter.wait()
