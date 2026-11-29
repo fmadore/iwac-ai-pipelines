@@ -121,10 +121,15 @@ def main() -> int:
         return 1
     logging.info(f"Resolved {SUMMARY_TERM} to property ID {description_property_id}")
 
-    # Which model wrote these summaries? Recorded as an iwac:summaryModel annotation.
     pipeline_dir = Path(__file__).resolve().parent
     french_folder = pipeline_dir / FRENCH_DIR
     english_folder = pipeline_dir / ENGLISH_DIR
+    absent = [str(folder) for folder in (french_folder, english_folder) if not folder.exists()]
+    if absent:
+        logging.error(f"Summary folder(s) not found: {', '.join(absent)}")
+        logging.error("Please run 02_AI_generate_summaries.py first to generate summary files.")
+        return 1
+    # Which model wrote these summaries? Recorded as an iwac:summaryModel annotation.
     try:
         if args.legacy_import:
             eligible = sorted(french_folder.glob("*.txt"))
@@ -170,14 +175,6 @@ def main() -> int:
         f"Annotating with {SUMMARY_MODEL_TERM} -> {model['display_title']} (item {model['item_id']})"
     )
 
-    pipeline_dir = Path(__file__).resolve().parent
-    french_folder = pipeline_dir / FRENCH_DIR
-    english_folder = pipeline_dir / ENGLISH_DIR
-    absent = [str(folder) for folder in (french_folder, english_folder) if not folder.exists()]
-    if absent:
-        logging.error(f"Summary folder(s) not found: {', '.join(absent)}")
-        logging.error("Please run 02_AI_generate_summaries.py first to generate summary files.")
-        return 1
 
     updates = updates_from_directory(french_folder)
     eligible_names = {path.name for path in eligible}

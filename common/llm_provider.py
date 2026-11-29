@@ -211,9 +211,14 @@ class TruncatedOutputError(PermanentError, RuntimeError):
 #: ``finish_reason`` that Mistral, OpenRouter and vLLM report. ``continuation``
 #: is Gemini 4 stopping at one request's output cap.
 _TRUNCATED_FINISH_REASONS = frozenset(
-    {"max_output_tokens", "max_tokens", "length", "model_length", "content_filter",
+    {"max_output_tokens", "max_tokens", "length", "model_length",
      "model_context_window_exceeded", "continuation"}
 )
+
+#: Finish reasons that mean a filter stopped the answer, on the OpenAI
+#: Responses and chat-completions wire formats. Not a truncation: a longer
+#: output budget would not get past it.
+_FILTERED_FINISH_REASONS = frozenset({"content_filter"})
 
 
 class BlockedOutputError(PermanentError, ValueError):
@@ -249,7 +254,10 @@ def _finish_reason(value: Any) -> str:
 
 
 def _raise_if_truncated(route: str, model: str, reason: Any) -> None:
+    """Raise when the answer is incomplete: cut off, or stopped by a filter."""
     name = _finish_reason(reason)
+    if name in _FILTERED_FINISH_REASONS:
+        raise BlockedOutputError(route, model, name)
     if name in _TRUNCATED_FINISH_REASONS:
         raise TruncatedOutputError(route, model, name)
 
@@ -935,9 +943,9 @@ class AnthropicClient(BaseLLMClient):
             # A safety classifier declined: HTTP 200, and the content may not
             # match the schema. Haiku 5.5 has no server-side fallback.
             category = _attr(response, "stop_details", "category")
-            raise ValueError(
-                f"Anthropic ({self.option.model}) refused the request"
-                + (f" ({category})" if category else "")
+            raise BlockedOutputError(
+                "Anthropic", self.option.model,
+                "refusal" + (f": {category}" if category else ""),
             )
         _raise_if_truncated("Anthropic", self.option.model, reason)
 
@@ -1105,13 +1113,15 @@ class OpenRouterClient(BaseLLMClient):
         content = getattr(message, "content", None)
         if isinstance(content, str):
             return content
-        # Some backends return content as a list of typed parts.
+        # Some backends return content as a list of typed parts; only the
+        # ``text`` parts are the answer, as in the Mistral and Anthropic adapters.
         if isinstance(content, list):
-            parts = [
-                part.get("text", "") if isinstance(part, dict) else getattr(part, "text", "")
-                for part in content
-            ]
-            return "".join(filter(None, parts))
+            parts = []
+            for part in content:
+                get = part.get if isinstance(part, dict) else lambda k, d=None, p=part: getattr(p, k, d)
+                if get("type") == "text":
+                    parts.append(get("text", "") or "")
+            return "".join(parts)
         return ""
 
     def _first_message(self, response: Any) -> Any:
@@ -1124,7 +1134,11 @@ class OpenRouterClient(BaseLLMClient):
         _raise_if_truncated(
             self._route_label, self.option.model, getattr(choices[0], "finish_reason", None)
         )
-        return choices[0].message
+        message = choices[0].message
+        refusal = getattr(message, "refusal", None)
+        if isinstance(refusal, str) and refusal:
+            raise BlockedOutputError(self._route_label, self.option.model, refusal)
+        return message
 
     def generate(self, system_prompt: str, user_prompt: str, *, config: Optional[LLMConfig] = None) -> str:
         effective_config = self._get_effective_config(config)
@@ -1190,12 +1204,6 @@ class OpenRouterClient(BaseLLMClient):
         self._record_usage(response)
 
         message = self._first_message(response)
-
-        refusal = getattr(message, "refusal", None)
-        if refusal:
-            raise ValueError(
-                f"Model refused the structured request via {self._route_label}: {refusal}"
-            )
 
         text = self._message_text(message).strip()
         if not text:

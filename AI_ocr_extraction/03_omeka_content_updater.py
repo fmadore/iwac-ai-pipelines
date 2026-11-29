@@ -85,8 +85,12 @@ def main() -> int:
         console.print(f"[red]✗[/] {e}")
         return 1
 
-    # Which model produced this OCR? Recorded as an iwac:ocrModel annotation.
     ocr_folder = PIPELINE_DIR / "OCR_Results"
+    if not ocr_folder.exists():
+        console.print(f"[red]✗[/] Error: OCR_Results folder not found: {ocr_folder}")
+        return 1
+
+    # Which model produced this OCR? Recorded as an iwac:ocrModel annotation.
     try:
         model_key = validated_model(sorted(ocr_folder.glob("*.txt")), requested=args.model, legacy=args.legacy_import)
         if model_key not in AI_MODEL_ITEMS:
@@ -106,7 +110,6 @@ def main() -> int:
     )
     console.print()
 
-    ocr_folder = PIPELINE_DIR / "OCR_Results"
     console.print(key_value_table([
         ("OCR Results Folder", str(ocr_folder)),
         ("Omeka URL", client.base_url),
@@ -115,10 +118,6 @@ def main() -> int:
         ("Backup", str(backup_dir) if backup_dir else "disabled"),
     ]))
     console.print()
-
-    if not ocr_folder.exists():
-        console.print(f"[red]✗[/] Error: OCR_Results folder not found: {ocr_folder}")
-        return 1
 
     # strip=False: OCR text is stored verbatim, leading/trailing layout included.
     updates = updates_from_directory(ocr_folder, strip=False)

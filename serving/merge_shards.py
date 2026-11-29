@@ -35,7 +35,7 @@ Usage
 
 Prompt fingerprints are checked, not assumed. Records made under two different
 prompts are two different instruments, and merging them into one file would
-hide that; the script refuses unless ``--allow-mixed-prompts`` says otherwise.
+hide that, so the script refuses; merge each instrument separately.
 """
 import sys
 import logging
@@ -218,12 +218,11 @@ def main() -> int:
     prompts = {
         r.get("prompt") for records in attempts.values() for r in records
     }
-    if len(prompts) > 1 and not args.allow_mixed_prompts:
+    if len(prompts) > 1:
         console.print(
             f"[red]Shards mix {len(prompts)} prompt fingerprints:[/red] "
             f"{sorted(str(p) for p in prompts)}\n"
-            "These are different instruments. Re-run with --allow-mixed-prompts "
-            "only if you know why they belong in one file."
+            "These are different instruments; merge each one separately."
         )
         return 1
 

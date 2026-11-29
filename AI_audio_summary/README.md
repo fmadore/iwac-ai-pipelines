@@ -42,7 +42,7 @@ The other two transcribers, when the default will not do:
 ```bash
 python 02_AI_transcribe_audio.py             # translation, Hausa segmentation, unlisted languages
 python 02b_AI_transcribe_audio_voxtral.py    # Voxtral, 3 h per request, no splitting
-python 03_omeka_transcription_updater.py --no-model-annotation   # Voxtral output: no authority item
+python 03_omeka_transcription_updater.py   # Voxtral Transcribe 3 output is annotated like the rest
 ```
 
 Or process local files by placing them in `Audio/` and running step 2.
@@ -299,6 +299,8 @@ points at an Omeka authority item, and some of the models here have none:
 | `Google gemini-4-hydrogen` | Gemini 4 Hydrogen | Pinned release, item 217961 |
 | `Google gemini-4-carbon` | Gemini 4 Carbon | Pinned release, item 217963 |
 | `Google gemini-3.7-flash` | Gemini 3.7 Flash | Item 111774, for transcripts made before Google began answering 3.7 with 3.8 |
+| `Mistral voxtral-small-transcribe-3-0` | Voxtral Small Transcribe 3 | Pinned release, item 217972 (the Voxtral default) |
+| `Mistral voxtral-mini-transcribe-3-0` | Voxtral Mini Transcribe 3 | Pinned release, item 217973 |
 | `Google gemini-pro-latest` | — | Older transcripts only. Rolling alias: reports its version as "Gemini Pro Latest", so a run through it cannot say which release answered |
 | `Google gemini-flash-lite-latest` | — | Same |
 | `Mistral voxtral-mini-2602` | — | No authority item yet |

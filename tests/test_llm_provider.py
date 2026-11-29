@@ -436,8 +436,50 @@ def test_openrouter_structured_surfaces_refusal(monkeypatch):
         monkeypatch, message=_message(refusal="cannot comply")
     )
 
-    with pytest.raises(ValueError, match="refused"):
+    with pytest.raises(BlockedOutputError, match="cannot comply"):
         client.generate_structured("system", "user", _Sample)
+
+
+def _retried(call):
+    """Run ``call`` under the retry policy pipelines use, without sleeping."""
+    from common.retry import retry_with_backoff
+
+    return retry_with_backoff(max_retries=3, base_delay=0.0)(call)()
+
+
+def test_openrouter_text_refusal_is_raised_once_not_saved_empty(monkeypatch):
+    client, stub = _openrouter_client_with_stub(
+        monkeypatch, message=_message(content=None, refusal="cannot comply")
+    )
+
+    with pytest.raises(BlockedOutputError, match="cannot comply"):
+        _retried(lambda: client.generate("system", "user"))
+    assert stub.chat.completions.create.call_count == 1
+
+
+def test_openrouter_content_filter_is_blocked_not_truncated(monkeypatch):
+    from common.llm_provider import TruncatedOutputError
+
+    client, stub = _openrouter_client_with_stub(
+        monkeypatch, message=_message(content="partial", refusal=None)
+    )
+    stub.chat.completions.create.return_value.choices[0].finish_reason = "content_filter"
+
+    with pytest.raises(BlockedOutputError) as caught:
+        client.generate("system", "user")
+    assert not isinstance(caught.value, TruncatedOutputError)
+
+
+def test_openrouter_list_content_keeps_only_text_parts(monkeypatch):
+    parts = [
+        {"type": "reasoning", "text": "chain of thought"},
+        {"type": "text", "text": "answer"},
+    ]
+    client, _ = _openrouter_client_with_stub(
+        monkeypatch, message=_message(content=parts, refusal=None)
+    )
+
+    assert client.generate("system", "user") == "answer"
 
 
 def test_structured_schema_conversion_survives_an_sdk_without_the_helper(monkeypatch):
@@ -740,8 +782,16 @@ def test_anthropic_reads_the_answer_past_thinking_blocks(monkeypatch):
 def test_anthropic_surfaces_a_refusal_with_its_category(monkeypatch):
     client, _ = _anthropic_client_with_stub(monkeypatch, response=_anthropic_response(
         text="I can't help with that.", stop_reason="refusal", category="general_harms"))
-    with pytest.raises(ValueError, match="refused.*general_harms"):
+    with pytest.raises(BlockedOutputError, match="refusal.*general_harms"):
         client.generate_structured("system", "user", _Sample)
+
+
+def test_anthropic_refusal_is_not_retried(monkeypatch):
+    client, stub = _anthropic_client_with_stub(monkeypatch, response=_anthropic_response(
+        text="I can't help with that.", stop_reason="refusal"))
+    with pytest.raises(BlockedOutputError):
+        _retried(lambda: client.generate_structured("system", "user", _Sample))
+    assert stub.messages.create.call_count == 1
 
 
 def test_anthropic_thinking_with_no_answer_is_not_an_empty_result(monkeypatch):

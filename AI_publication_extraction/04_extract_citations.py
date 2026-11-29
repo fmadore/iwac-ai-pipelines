@@ -57,6 +57,7 @@ from common.llm_provider import LLMConfig, build_llm_client, get_model_option
 from common.llm_registry import TEXT_ECONOMY_MODELS
 from common.log_redaction import configure_logging
 from common.omeka_client import OmekaClient
+from common.rate_limiter import QuotaExhaustedError
 from common.write_guard import WriteGuard, add_write_guard_args
 
 console = Console()
@@ -256,6 +257,8 @@ def extract_for_item(
                 batches.append(
                     llm_client.generate_structured(prompt, chunk, CitationList)
                 )
+            except QuotaExhaustedError:
+                raise  # stops the run, not just this chunk
             except Exception as exc:
                 failed += 1
                 console.print(f"  [yellow]⚠[/] a chunk failed: {exc}")
@@ -336,7 +339,7 @@ def _preview_table(citations: List[Citation], limit: int = 10) -> Table:
             citation.kind or "—",
             citation.year or "—",
             citation.raw[:78],
-            str(len(citation.cited_on_pages)) or "—",
+            str(len(citation.cited_on_pages)) if citation.cited_on_pages else "—",
         )
     return table
 
@@ -429,6 +432,7 @@ def main() -> int:
     OUTPUT_DIR.mkdir(exist_ok=True)
     results: Dict[int, List[Citation]] = {}
     incomplete: List[int] = []
+    stopped: Optional[QuotaExhaustedError] = None
 
     for path in sidecars:
         item_id = int(path.stem)
@@ -458,7 +462,12 @@ def main() -> int:
         else:
             invalidate_artifact(cached_path)
             sidecar = json.loads(path.read_text(encoding="utf-8"))
-            citations, failed_chunks = extract_for_item(llm(), sidecar, prompt)
+            try:
+                citations, failed_chunks = extract_for_item(llm(), sidecar, prompt)
+            except QuotaExhaustedError as exc:
+                stopped = exc
+                console.print(f"  [red]✗ Stopped:[/] {exc}")
+                break
             if failed_chunks:
                 console.print(
                     f"  [red]✗[/] {failed_chunks} chunk(s) failed — nothing cached or "
@@ -491,6 +500,11 @@ def main() -> int:
         ("Cited works", total),
         ("Incomplete (chunk failed)", len(incomplete)),
     ], title="Extraction", value_style="cyan"))
+
+    if stopped is not None:
+        console.print("\n[red]Run stopped early; nothing written.[/] Finished documents are cached "
+                      f"in [cyan]{OUTPUT_DIR}[/] and reused when you re-run.")
+        return 1
 
     if args.extract_only or not total:
         console.print(f"\n[green]✓[/] Citation JSON in [cyan]{OUTPUT_DIR}[/]")

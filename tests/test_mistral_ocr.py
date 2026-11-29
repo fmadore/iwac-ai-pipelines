@@ -413,3 +413,80 @@ def test_batch_and_direct_requests_share_one_set_of_options():
     source = inspect.getsource(mistral_ocr.MistralOcrClient)
     assert source.count("**OCR_REQUEST_OPTIONS") == 2
     assert "include_blocks=True" not in source
+
+
+# ---------------------------------------------------------------------------
+# The OCR request and its retry, with the Mistral client faked
+# ---------------------------------------------------------------------------
+
+
+class _FakeFiles:
+    def __init__(self, signed_url_failures=0):
+        self.signed_url_failures = signed_url_failures
+        self.uploads = 0
+        self.deleted = []
+
+    def upload(self, *, file, purpose):
+        self.uploads += 1
+        return type("Uploaded", (), {"id": "file-1"})()
+
+    def get_signed_url(self, *, file_id):
+        if self.signed_url_failures:
+            self.signed_url_failures -= 1
+            raise ConnectionError("transient")
+        return type("Signed", (), {"url": f"https://signed/{file_id}"})()
+
+    def delete(self, *, file_id):
+        self.deleted.append(file_id)
+
+
+class _FakeOcr:
+    def __init__(self):
+        self.document_urls = []
+
+    def process(self, *, model, document, **options):
+        self.document_urls.append(document["document_url"])
+        return type("Response", (), {"pages": [{"index": 0, "markdown": "text"}]})()
+
+
+def _fake_ocr_client(monkeypatch, files):
+    from common import mistral_ocr
+    from common.mistral_ocr import MistralOcrClient
+
+    monkeypatch.setattr("common.retry.time.sleep", lambda _s: None)
+    ocr = MistralOcrClient.__new__(MistralOcrClient)
+    ocr.client = type("Client", (), {"files": files, "ocr": _FakeOcr()})()
+    ocr.model = MISTRAL_OCR_MODEL
+    ocr.logger = mistral_ocr.LOGGER
+    ocr.rate_limiter = mistral_ocr.RateLimiter(None)
+    return ocr
+
+
+def test_retry_after_failed_signed_url_fetches_it_again(monkeypatch):
+    from common.mistral_ocr import PdfPart
+
+    files = _FakeFiles(signed_url_failures=1)
+    ocr = _fake_ocr_client(monkeypatch, files)
+
+    pages = ocr._process_part(PdfPart(data=b"%PDF", first_page_index=4, page_count=1), "doc.pdf")
+
+    assert ocr.client.ocr.document_urls == ["https://signed/file-1"]
+    assert files.uploads == 1  # the upload is not repeated
+    assert files.deleted == ["file-1"]
+    assert pages[0]["index"] == 4
+
+
+def test_ocr_client_has_a_finite_timeout(monkeypatch):
+    import mistralai.client
+
+    seen = {}
+
+    class Recorder:
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+
+    monkeypatch.setattr(mistralai.client, "Mistral", Recorder)
+    from common.mistral_ocr import OCR_REQUEST_TIMEOUT_SECONDS, MistralOcrClient
+
+    MistralOcrClient("key")
+    assert seen["timeout_ms"] == int(OCR_REQUEST_TIMEOUT_SECONDS * 1000)

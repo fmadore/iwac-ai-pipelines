@@ -63,6 +63,7 @@ from common.llm_provider import (  # noqa: E402
 )
 from common.outcomes import batch_exit_code
 from common.log_redaction import configure_logging  # noqa: E402
+from common.rate_limiter import QuotaExhaustedError  # noqa: E402
 from common.retry import retry_with_backoff  # noqa: E402
 
 console = Console()
@@ -272,6 +273,9 @@ def run(
     Rows that need no model call are written straight away with empty keyword
     columns, so the finished file holds every input row and step 03 can run on
     it as a whole. Each row is flushed as it is written.
+
+    A ``QuotaExhaustedError`` (or a rerouted model) stops the loop: the rows
+    written so far are kept for a resume and ``stats["stopped"]`` is set.
     """
     stats: Counter = Counter()
     mode = "a" if resume else "w"
@@ -291,6 +295,10 @@ def run(
                 else:
                     try:
                         keywords = enrich_reference(llm_client, system_prompt, row, titles)
+                    except QuotaExhaustedError as exc:
+                        stats["stopped"] = 1
+                        console.print(f"[red]✗ Stopped at item {row.get('o:id')}:[/] {exc}")
+                        break
                     except Exception as exc:  # the row is left out, so a re-run retries it
                         stats["failed"] += 1
                         console.print(f"[red]✗[/] item {row.get('o:id')}: {exc}")
@@ -427,6 +435,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         ("Spatial terms", stats["spatial_terms"]),
         ("Model usage", llm_client.usage.summary() if llm_client.usage.requests else None),
     ], title="Step 2 Summary"))
+    if stats["stopped"]:
+        console.print("[red]Run stopped early.[/] Rows written so far are kept; "
+                      "re-run to resume once the quota or model is back.")
+        return batch_exit_code(stats, stopped=True)
     console.print(Panel(
         f"[green]✓[/] Enriched CSV: [cyan]{output_path.name}[/]\n"
         f"Keyword summary: [cyan]{summary_path.name}[/]\n\n"

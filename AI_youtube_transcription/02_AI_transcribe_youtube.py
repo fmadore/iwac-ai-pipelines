@@ -950,6 +950,8 @@ def main() -> int:
 
         write_language_report(args.output_dir, results)
         print_summary(results, args.output_dir, quota_stopped=quota_stopped)
+        if quota_stopped:
+            return 1
         return 0 if all(result.status == "transcribed" for result in results) else 1
 
     except CheckpointMismatch as exc:

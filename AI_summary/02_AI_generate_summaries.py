@@ -13,7 +13,6 @@ import sys
 import logging
 import threading
 from dataclasses import replace
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Optional, Tuple
 from pydantic import BaseModel, Field
@@ -44,6 +43,8 @@ from common.log_redaction import configure_logging
 from common.artifacts import artifact_matches, commit_artifact, invalidate_artifact
 from common.run_context import model_context
 from common.console_utils import standard_progress
+from common.outcomes import pool_until_quota
+from common.rate_limiter import QuotaExhaustedError
 
 # ------------------------------------------------------------------
 # Setup
@@ -132,6 +133,8 @@ def generate_summary(
     user_prompt = f"**Texte:**\n{text}"
     try:
         result = llm_client.generate_structured(system_prompt, user_prompt, BilingualSummary)
+    except QuotaExhaustedError:
+        raise  # stops the run; summaries already written are kept
     except Exception as exc:
         logging.error(f"Summary generation error: {exc}")
         return None
@@ -243,22 +246,21 @@ def process_txt_files(
             for fname in txt_files:
                 try:
                     tally(fname, handle(fname))
+                except QuotaExhaustedError:
+                    raise
                 except Exception as e:
                     console.print(f"  [red]✗[/red] Error processing {fname}: {e}")
                     error_count += 1
                 progress.advance(task)
             return success_count, error_count, skipped_count
 
-        with ThreadPoolExecutor(max_workers=workers) as executor:
-            futures = {executor.submit(handle, f): f for f in txt_files}
-            for future in as_completed(futures):
-                fname = futures[future]
-                try:
-                    tally(fname, future.result())
-                except Exception as e:
-                    console.print(f"  [red]✗[/red] Error processing {fname}: {e}")
-                    error_count += 1
-                progress.advance(task)
+        for fname, outcome, e in pool_until_quota(handle, txt_files, workers=workers):
+            if e is None:
+                tally(fname, outcome)
+            else:
+                console.print(f"  [red]✗[/red] Error processing {fname}: {e}")
+                error_count += 1
+            progress.advance(task)
 
     return success_count, error_count, skipped_count
 
@@ -409,6 +411,10 @@ def main() -> int:
 
     except (FileNotFoundError, ValueError) as err:
         console.print(f"\n[red]✗ Error:[/red] {err}")
+        return 1
+    except QuotaExhaustedError as exc:
+        console.print(f"\n[red]✗ Stopped:[/red] {exc}\nSummaries written so far are kept; "
+                      "re-run to resume once the quota or model is back.")
         return 1
     except KeyboardInterrupt:
         console.print("\n[yellow]⚠ Interrupted by user[/yellow]")

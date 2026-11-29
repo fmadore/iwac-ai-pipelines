@@ -41,7 +41,6 @@ import logging
 import random
 import sys
 import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
@@ -61,6 +60,8 @@ from common.llm_provider import (  # noqa: E402
 )
 from common.log_redaction import configure_logging  # noqa: E402
 from common.omeka_client import OmekaClient  # noqa: E402
+from common.outcomes import pool_until_quota  # noqa: E402
+from common.rate_limiter import QuotaExhaustedError  # noqa: E402
 from common.reconciliation import resolve_term  # noqa: E402
 from common.reconciliation_cli import (  # noqa: E402
     SPATIAL_COLUMN,
@@ -104,7 +105,7 @@ class Entry:
 
 
 def article_entries(row: Dict[str, str], dicts: AuthorityDicts,
-                    approximate: Dict[str, List[int]]) -> List[Entry]:
+                    approximate: Dict[str, Dict[str, List[int]]]) -> List[Entry]:
     """The entries of one article, exactly as step 02 resolved its terms.
 
     A subject term step 02 sent to the place column (a university, a mosque)
@@ -130,8 +131,8 @@ def article_entries(row: Dict[str, str], dicts: AuthorityDicts,
                 add(term, where, "match", [found])
             elif ambiguous:
                 add(term, where, "ambiguous", ambiguous)
-            elif approximate.get(term.lower()):
-                add(term, where, "approximate", approximate[term.lower()][:MAX_APPROXIMATE])
+            elif approximate.get(where, {}).get(term.lower()):
+                add(term, where, "approximate", approximate[where][term.lower()][:MAX_APPROXIMATE])
     return entries
 
 
@@ -200,16 +201,21 @@ def user_prompt(row: Dict[str, str], country: Optional[str], entries: Sequence[E
     return json.dumps(payload, ensure_ascii=False)
 
 
-def load_approximate(base: Path) -> Dict[str, List[int]]:
-    """Fuzzy candidates per unreconciled term, best first, from step 02's files."""
-    found: Dict[str, List[int]] = {}
-    for tag in ("spatial", "subject_and_topic"):
+def load_approximate(base: Path) -> Dict[str, Dict[str, List[int]]]:
+    """Fuzzy candidates per field and unreconciled term, best first, from step 02's files.
+
+    Kept apart by field: a place term must only be offered place records, and
+    a subject term only subject records, since the chosen id is written to
+    that field's column.
+    """
+    found: Dict[str, Dict[str, List[int]]] = {"place": {}, "subject": {}}
+    for tag, where in (("spatial", "place"), ("subject_and_topic", "subject")):
         path = Path(f"{base}_potential_reconciliation_{tag}.csv")
         if not path.exists():
             continue
         with path.open(encoding="utf-8") as handle:
             for r in csv.DictReader(handle):
-                ids = found.setdefault(r["Unreconciled Value"].lower(), [])
+                ids = found[where].setdefault(r["Unreconciled Value"].lower(), [])
                 if r["Item ID"].isdigit() and int(r["Item ID"]) not in ids:
                     ids.append(int(r["Item ID"]))
     return found
@@ -321,17 +327,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return record
 
     failed = 0
-    with standard_progress(console) as progress, ThreadPoolExecutor(max_workers=args.workers) as pool:
+    stopped: Optional[QuotaExhaustedError] = None
+    with standard_progress(console) as progress:
         task = progress.add_task("Checking articles", total=len(pending))
-        futures = {pool.submit(check, *job): job[0]["o:id"] for job in pending}
-        for future in as_completed(futures):
-            try:
-                record = future.result()
-                results[record["o:id"]] = record
-            except Exception as exc:  # one article's failure must not stop the run
-                failed += 1
-                logger.error("Article %s failed: %s", futures[future], exc)
-            progress.advance(task)
+        try:
+            for job, record, exc in pool_until_quota(lambda job: check(*job), pending, workers=args.workers):
+                if exc is None:
+                    results[record["o:id"]] = record
+                else:  # one article's failure must not stop the run
+                    failed += 1
+                    logger.error("Article %s failed: %s", job[0]["o:id"], exc)
+                progress.advance(task)
+        except QuotaExhaustedError as exc:  # stop, but still write what was checked
+            stopped = exc
 
     decisions_path = base.with_name(f"{base.name}_context_decisions.csv")
     tally: Dict[str, int] = {}
@@ -360,7 +368,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     console.print(f"Checked CSV: [cyan]{out_csv}[/]\nDecisions:   [cyan]{decisions_path}[/]")
     if failed:
         console.print(f"[red]{failed} article(s) failed and were left out; re-run to retry them.[/]")
-    return 1 if failed else 0
+    if stopped is not None:
+        console.print(f"[red]Stopped: {stopped}. Unchecked articles were left out; "
+                      "re-run to resume once the quota or model is back.[/]")
+    return 1 if failed or stopped else 0
 
 
 if __name__ == "__main__":

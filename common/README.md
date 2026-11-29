@@ -312,7 +312,7 @@ processor = GeminiPageProcessor(
     client, model_name, generation_config,
     PagePolicy(
         user_prompt="Transcribe this page.",
-        media_resolution="ULTRA_HIGH",   # per-Part only; the config caps at HIGH
+        media_resolution="HIGH",   # per-Part; a PDF page accepts at most HIGH
         on_blocked=my_recitation_fallback,  # optional
     ),
     rate_limiter=RateLimiter(rpm),
@@ -534,11 +534,12 @@ The provider supports these models via the `MODEL_REGISTRY`:
 |-----|----------|----------|-------|-------------|
 | `gpt-6-luna` | OpenAI | `gpt-6-luna` | ChatGPT (GPT-6 Luna) | Cost-optimized tier, $0.10/$0.01/$0.50 per 1M |
 | `gpt-5.6-luna` | OpenAI | `gpt-5.6-luna` | ChatGPT (GPT-5.6 Luna) | Kept for the sentiment panel and historical provenance; no alias resolves to it |
-| `gpt-6.1-terra` | OpenAI | `gpt-6.1-terra` | ChatGPT (GPT-6.1 Terra) | Mid tier, $1/$0.05/$5 per 1M; effort `none`…`max`; in the correction tier only until it has an authority item |
+| `gpt-6.1-terra` | OpenAI | `gpt-6.1-terra` | ChatGPT (GPT-6.1 Terra) | Mid tier, $1/$0.05/$5 per 1M; effort `none`…`max`; in the correction tier only (authority item 217965) |
 | `gpt-5.6-terra` | OpenAI | `gpt-5.6-terra` | ChatGPT (GPT-5.6 Terra) | Previous balanced tier, $2/$0.20/$12 per 1M |
-| `gpt-6.1-sol` | OpenAI | `gpt-6.1-sol` | ChatGPT (GPT-6.1 Sol) | Large tier, $2/$0.10/$10 per 1M; effort `low`…`max`; in the correction tier only until it has an authority item |
+| `gpt-6.1-sol` | OpenAI | `gpt-6.1-sol` | ChatGPT (GPT-6.1 Sol) | Large tier, $2/$0.10/$10 per 1M; effort `low`…`max`; in the correction tier only (authority item 217964) |
 | `gpt-6-sol` | OpenAI | `gpt-6-sol` | ChatGPT (GPT-6 Sol) | Superseded by GPT-6.1 Sol; $2/$0.20/$10 per 1M (input 2x, output 1.5x above 272K input tokens) |
 | `gpt-5.6-sol` | OpenAI | `gpt-5.6-sol` | ChatGPT (GPT-5.6 Sol) | Previous flagship, $5/$0.50/$30 per 1M; reachable by its own key and `gpt-5.6` |
+| `gpt-6-astra` | OpenAI | `gpt-6-astra` | ChatGPT (GPT-6 Astra) | Most capable and most expensive OpenAI tier; in the correction tier only |
 | `gemini-3.8-flash` | Gemini | `gemini-3.8-flash` | Gemini 3.8 Flash | Version-pinned, `LOW`/`MEDIUM`/`HIGH` thinking only; $0.75/$3.75 per 1M until 2026-12-31, then $1.50/$7.50. **The Flash every tier offers** (authority item 195175) |
 | `gemini-3.7-flash` | Gemini | `gemini-3.7-flash` | Gemini 3.7 Flash | Deprecated: Google answers it with 3.8, so `check_served_model` refuses a run on it. Kept for the annotations written with item 111774; in no tier |
 | `gemini-flash` | Gemini | `gemini-flash-latest` | Gemini Flash | Rolling alias that moves with each Flash release; in no tier — use a pinned key unless the run stamps nothing |
@@ -552,10 +553,18 @@ The provider supports these models via the `MODEL_REGISTRY`:
 | `gemini-4-hydrogen` | Gemini | `gemini-4-hydrogen` | Gemini 4 Hydrogen | Gemini 4 fast tier; `LOW`/`MEDIUM`/`HIGH`/`XHIGH` thinking; $1.50/$7.50 per 1M. In the document and correction tiers (authority item 217961) |
 | `gemini-4-carbon` | Gemini | `gemini-4-carbon` | Gemini 4 Carbon | Google's strongest model; `LOW`/`MEDIUM`/`HIGH` thinking only; $2/$10 per 1M until 2026-11-30, then $4/$20; 900 s request deadline. **The quality choice** in the document and correction tiers (authority item 217963) |
 | `gemma-4` | Gemini | `gemma-4-31b-it` | Gemma 4 31B | Dense open-weights flagship, served on `GEMINI_API_KEY`; text + image only, `MINIMAL`/`HIGH` thinking only |
+| `gemma-4-openrouter` | OpenRouter | `google/gemma-4-31b-it` | Gemma 4 31B (OpenRouter) | The same weights through OpenRouter under `data_collection: deny`; the route NER, reference indexing and the sentiment panel use |
+| `mistral-large-4` | Mistral | `mistral-large-4-0` | Mistral Large 4 | Flagship, 1M context; effort `low`/`medium`/`high`; in the correction tier only |
 | `mistral-large` | Mistral | `mistral-large-2512` | Mistral Large 3 | 41B active params MoE |
 | `ministral-14b` | Mistral | `ministral-14b-2512` | Ministral 3 14B | Fast, cost-effective |
 | `mistral-small` | Mistral | `mistral-small-2603` | Mistral Small 4 | Hybrid reasoning model |
+| `glm-5.3-mistral` | Mistral | `zai-glm-5-3` | Z.ai GLM 5.3 (Mistral) | Open weights served by Mistral, text only; effort `low`/`high`/`max`; in the correction tier only |
+| `glm-5.3-flash-mistral` | Mistral | `zai-glm-5-3-flash` | Z.ai GLM 5.3 Flash (Mistral) | Open weights served by Mistral, $0.15/$0.50 per 1M; effort `low`/`high`/`max`; in the correction tier only |
+| `deepseek-v4.1-flash-mistral` | Mistral | `deepseek-v4-1-flash-1017` | DeepSeek V4.1 Flash (Mistral) | Open weights served by Mistral, preview, $0.30/$1.20 per 1M; effort `low`/`high`/`max`; in the correction tier only |
 | `claude-haiku-5-5` | Anthropic | `claude-haiku-5-5` | Claude Haiku 5.5 | $0.10/$0.50 per 1M up to 100K-token prompts, $0.50/$2.50 above; adaptive thinking, effort `low`…`max` (default `medium`); needs `ANTHROPIC_API_KEY` |
+| `claude-sonnet-5-5` | Anthropic | `claude-sonnet-5-5` | Claude Sonnet 5.5 | $2/$10 per 1M; effort `low`…`max`; also the Claude reader of the OCR/HTR page loop (`DOCUMENT_MODELS`) |
+| `claude-opus-5-5` | Anthropic | `claude-opus-5-5` | Claude Opus 5.5 | Opus tier, the request surface of Sonnet 5.5 |
+| `claude-fable-5-2` | Anthropic | `claude-fable-5-2` | Claude Fable 5.2 | Most capable Anthropic tier, $8/$40 per 1M |
 | `qwen3.5-moe` | OpenRouter | `qwen/qwen3.5-122b-a10b` | Qwen3.5 122B-A10B | Apache-2.0 open weights, MoE 10B active, $0.26/$2.08 per 1M tokens |
 | `qwen3.5-moe-small` | OpenRouter | `qwen/qwen3.5-35b-a3b` | Qwen3.5 35B-A3B | Apache-2.0 open weights, MoE 3B active, $0.14/$1.00 per 1M tokens |
 | `qwen3.5-dense` | OpenRouter | `qwen/qwen3.5-27b` | Qwen3.5 27B | Apache-2.0 open weights, dense, $0.195/$1.56 per 1M tokens |
@@ -580,7 +589,7 @@ For convenience, these aliases are also supported:
 | `flash` | `gemini-3.8-flash` |
 | `gemini-3.8` | `gemini-3.8-flash` |
 | `argon`, `gemini-4` | `gemini-4-argon` |
-| `mistral` | `mistral-large` |
+| `mistral` | `mistral-large-4` |
 | `ministral` | `ministral-14b` |
 | `qwen` | `qwen3.5-moe` |
 | `deepseek` | `deepseek-v4-flash-0731` |
@@ -823,16 +832,20 @@ adding a model: nothing in a model's name predicts which rungs it kept.
 
 ### Mistral Parameters
 
-Only Mistral Small 4 takes a per-script parameter: `reasoning_effort`, of which
-it accepts exactly `none` and `high` (`low` and `medium` are 400s). A request for
-`medium` or above is sent as `high` and anything lower as `none`, and the run
-record says so. Large 3 and Ministral 3 are sent no effort at all. Each model's
-`temperature` comes from `MODEL_REGISTRY`.
+The reasoning models take `reasoning_effort`, each from its own declared ladder
+(`supported_reasoning_efforts`): Mistral Small 4 accepts exactly `none` and
+`high` (`low` and `medium` are 400s), so a request for `medium` or above is sent
+as `high` and anything lower as `none`, and the run record says so. Large 4
+declares `low`/`medium`/`high`, and the open-weights models Mistral hosts (GLM 5.3,
+GLM 5.3 Flash, DeepSeek V4.1 Flash) `low`/`high`/`max`. Large 3 and Ministral 3
+are sent no effort at all. Each model's `temperature` comes from `MODEL_REGISTRY`.
 
 **Available Mistral Models**:
-- **`mistral-large`**: Mistral Large 3 — flagship 41B active params MoE model
+- **`mistral-large-4`**: Mistral Large 4 — flagship, 1M context (the `mistral` alias)
+- **`mistral-large`**: Mistral Large 3 — 41B active params MoE model
 - **`ministral-14b`**: Ministral 3 14B — fast, cost-effective ($0.2/M tokens)
 - **`mistral-small`**: Mistral Small 4 — hybrid reasoning; accepts `reasoning_effort` `none` or `high`
+- **`glm-5.3-mistral`**, **`glm-5.3-flash-mistral`**, **`deepseek-v4.1-flash-mistral`**: open weights served by Mistral, in OCR correction only
 
 **Note**: Structured output uses `client.chat.parse()`. With reasoning on, the
 reply arrives as a list of thinking and text chunks that `parse()` cannot read
@@ -991,7 +1004,7 @@ A: No. Gemini 3 models always reason to some degree. Ask for `thinking_level="mi
 A: The Responses client never sends one — the GPT-5.6 and GPT-6 reasoning models do not take it. Use `reasoning_effort` and `text_verbosity` instead.
 
 **Q: How do I know which settings were actually used?**  
-A: The checkpoint or `.artifact.json` beside the output records them, after clamping (`run_context.model_context`). For a live view, `logging.basicConfig(level=logging.DEBUG)` logs each request's parameters and every substitution a clamp makes.
+A: The checkpoint or `.artifact.json` beside the output records them, after clamping (`run_context.model_context`). For a live view, `configure_logging(logging.DEBUG)` (`common.log_redaction`) at the top of `main()` logs each request's parameters and every substitution a clamp makes.
 
 **Q: What model keys can I use with `--model`?**  
 A: Use registry keys like `gpt-6-luna`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-4-carbon`, `gemini-4-argon`, `mistral-large`, `ministral-14b`. Common aliases like `openai`, `luna`, `terra`, `sol`, `gemini`, `hydrogen`, `carbon`, `argon`, `mistral` also work, as do the retired `gpt-5-mini` / `gpt-5.1` keys.

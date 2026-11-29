@@ -2,8 +2,9 @@
 Update Omeka S items with the AI-generated table of contents via the REST API.
 
 Scans Magazine_Extractions/ for *_final_index.json files produced by
-02_AI_generate_summaries_issue.py, prompts for the annotation model, and writes
-`dcterms:tableOfContents` to each item — annotated with the model that produced it
+02_AI_generate_summaries_issue.py, reads the model that produced them from their
+`.artifact.json` sidecars (`validated_model()` refuses mixed or tampered output),
+and writes `dcterms:tableOfContents` to each item — annotated with that model
 (`iwac:summaryModel` value annotation).
 
 SAFETY — preserves existing metadata:
@@ -13,8 +14,8 @@ SAFETY — preserves existing metadata:
 
 Usage:
     python 03_update_omeka_toc.py --dry-run  # fetch + report only, writes nothing
-    python 03_update_omeka_toc.py            # prompts for the model, then updates live
-    python 03_update_omeka_toc.py --model deepseek-v4-flash-0731 --yes
+    python 03_update_omeka_toc.py            # confirms, then updates live
+    python 03_update_omeka_toc.py --model deepseek-v4-flash-0731 --yes  # asserts the recorded model
 
 Writes are gated like every other write step: --dry-run, a pre-write payload
 dump to backups/ (the only route back), and a confirmation before the first PATCH.
@@ -42,7 +43,6 @@ from common.iwac_config import (  # noqa: E402
     IWAC_SUMMARY_MODEL_PROPERTY_ID,
     model_annotation_value,
 )
-from common.llm_provider import DEFAULT_TEXT_MODEL_KEY  # noqa: E402
 from common.omeka_text_updater import (  # noqa: E402
     PropertyTarget,
     TextUpdate,
@@ -107,8 +107,8 @@ def build_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--model", choices=list(AI_MODEL_ITEMS),
         help=(
-            "AI model that consolidated the index. Prompts interactively when "
-            f"omitted, with {DEFAULT_TEXT_MODEL_KEY} preselected."
+            "AI model that consolidated the index. Read from the output's sidecars; "
+            "when given, it must match them. Required with --legacy-import."
         ),
     )
     add_write_guard_args(parser, default_backup_dir=BACKUP_DIR)
@@ -135,8 +135,8 @@ def main() -> int:
         console.print(f"[red]✗[/] {e}")
         return 1
 
-    # Asked rather than defaulted: an unattended run must not stamp whatever
-    # the registry default happens to be on upload day.
+    # Read from the sidecars rather than defaulted: an unattended run must not
+    # stamp whatever the registry default happens to be on upload day.
     try:
         selected_key = validated_model([entry["path"] for entry in toc_entries], requested=args.model, legacy=args.legacy_import)
         if selected_key not in AI_MODEL_ITEMS:

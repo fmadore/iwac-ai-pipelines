@@ -195,8 +195,6 @@ def create_authority_items(
                     errors += 1
                     console.print(f"  [red]{chr(10007)}[/] Failed: {term}")
             progress.update(task, advance=1)
-    if mapping_file is not None:
-        mapping_file.close()
     return created, errors
 
 

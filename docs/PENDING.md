@@ -151,8 +151,7 @@ articles on 2026-10-23. Left:
 ## Test coverage owed
 
 Line coverage of `common/` is 84% (`pytest --cov=common` with `pytest-cov`).
-Two modules sit well below it because their untested lines call a real program
-or service: `ffmpeg_utils.py` (30%: discovery, probing, conversion and
-splitting all run ffmpeg) and `mistral_ocr.py` (75%: the OCR request and its
-retry). Closes when each has a test with the external call faked, as
-`tests/test_gemini_page_processor.py` does for Gemini.
+`ffmpeg_utils.py` sits well below it (30%) because discovery, probing,
+conversion and splitting all run ffmpeg. Closes when it has a test with the
+external call faked, as `tests/test_gemini_page_processor.py` does for Gemini
+and `tests/test_mistral_ocr.py` for the Mistral OCR request.

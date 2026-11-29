@@ -334,6 +334,32 @@ def _ratio_at_least(a: str, b: str, floor: float) -> float:
     return matcher.ratio()
 
 
+#: Two tokens at least this similar count as one word spelled two ways
+#: ("Tidjaniya"/"Tijaniya", "Amadou"/"Ahmadou") in the token-overlap gate.
+TOKEN_VARIANT_SIMILARITY = 0.85
+
+
+def _shared_token_count(a: Tuple[str, ...], b: Tuple[str, ...]) -> int:
+    """Tokens of *a* paired one-to-one with a token of *b*, exactly or as a
+    spelling variant. Tokens shorter than four characters pair only exactly."""
+    a_set, b_left = set(a), set(b)
+    shared = a_set & b_left
+    b_left -= shared
+    count = len(shared)
+    for token in sorted(a_set - shared):
+        if len(token) < 4:
+            continue
+        best = max(
+            (other for other in b_left if len(other) >= 4),
+            key=lambda other: SequenceMatcher(None, token, other).ratio(),
+            default=None,
+        )
+        if best is not None and SequenceMatcher(None, token, best).ratio() >= TOKEN_VARIANT_SIMILARITY:
+            b_left.discard(best)
+            count += 1
+    return count
+
+
 def calculate_similarity(s1: str, s2: str) -> float:
     """Return a conservative similarity score (0..1) between two strings."""
     s1_lower, s1_norm, s1_tokens = _prepared(s1)
@@ -346,17 +372,15 @@ def calculate_similarity(s1: str, s2: str) -> float:
         return STRONG_MATCH_THRESHOLD
 
     s1_token_set, s2_token_set = set(s1_tokens), set(s2_tokens)
-    common_tokens = s1_token_set & s2_token_set
-    all_tokens = s1_token_set | s2_token_set
-
-    if len(all_tokens) >= 2:
-        if not common_tokens:
-            return 0.0
-        token_overlap_ratio = len(common_tokens) / len(all_tokens)
-    else:
-        token_overlap_ratio = 1.0 if common_tokens else 0.0
-
-    if len(all_tokens) >= 2 and token_overlap_ratio < MIN_TOKEN_OVERLAP:
+    # Token overlap counts a spelling variant as a shared word: with exact
+    # tokens only, two different single words share nothing, so every one-word
+    # variant ("Mohamed"/"Mohamad") scored 0.0 before the characters were read.
+    shared = _shared_token_count(s1_tokens, s2_tokens)
+    union = len(s1_token_set) + len(s2_token_set) - shared
+    if union and not shared:
+        return 0.0
+    token_overlap_ratio = shared / union if union else 0.0
+    if token_overlap_ratio < MIN_TOKEN_OVERLAP:
         return 0.0
 
     # A reversed name ("Bamba Amadou" / "Amadou Bamba") is a strong match
@@ -543,9 +567,15 @@ def _value_variants(value: str) -> Tuple[str, str, str]:
 
 
 def _value_key_tiers(value: str) -> Tuple[Tuple[str, ...], ...]:
-    """Exact keys first, then word order, then plural fold. A dict built
-    without a looser key simply never contains it."""
-    return (*_value_variants(value), acronym_key(value)), (token_order_key(value),), (plural_fold_key(value),)
+    """The case-sensitive acronym key first, then the exact keys, then word
+    order, then plural fold. A dict built without a looser key simply never
+    contains it.
+
+    The acronym key leads so that "FOI" finds the acronym "FOI" rather than a
+    common-word authority "Foi" keyed as ``foi``; any other value has no
+    acronym key and goes straight to the exact tier."""
+    return ((acronym_key(value),), _value_variants(value),
+            (token_order_key(value),), (plural_fold_key(value),))
 
 
 def resolve_term(

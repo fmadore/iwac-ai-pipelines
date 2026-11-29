@@ -193,7 +193,7 @@ def test_served_model_mismatch_stops_the_pdf(tmp_path):
 
     with patch("common.gemini_page_processor.PdfPageSource", return_value=fake_page_source(3)), \
          patch.object(processor, "process_page", side_effect=pages):
-        with pytest.raises(QuotaExhaustedError):
+        with pytest.raises(ServedModelMismatchError, match="answered by 3.8"):
             processor.process_pdf(tmp_path / "doc.pdf", tmp_path / "doc.txt")
 
     assert (tmp_path / "partial" / "doc.txt").read_text(encoding="utf-8") == "first page"

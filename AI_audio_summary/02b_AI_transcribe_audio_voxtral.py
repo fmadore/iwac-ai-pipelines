@@ -41,6 +41,10 @@ load_dotenv()
 #: 2026), Mini 3 the cheaper one for large batches; ``voxtral-mini-2602`` is
 #: the previous generation, kept for comparison. All three diarize with the
 #: same request and response (verified live 2026-11-14).
+#: HTTP deadline for one Voxtral request. A request carries up to three hours of
+#: audio, so the deadline is long; it only has to be finite.
+REQUEST_TIMEOUT_SECONDS = 1800.0
+
 ALLOWED_MODELS = (
     "voxtral-small-transcribe-3-0",
     "voxtral-mini-transcribe-3-0",
@@ -87,7 +91,7 @@ class VoxtralTranscriber(TranscriberBase):
         if not self.api_key:
             raise ValueError("MISTRAL_API_KEY not found in .env file or environment variables")
 
-        self.client = Mistral(api_key=self.api_key)
+        self.client = Mistral(api_key=self.api_key, timeout_ms=int(REQUEST_TIMEOUT_SECONDS * 1000))
         self.language = language  # None = auto-detect
         self.diarize = diarize
         self.model = model
