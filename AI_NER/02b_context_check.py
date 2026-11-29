@@ -104,7 +104,7 @@ class Entry:
 
 
 def article_entries(row: Dict[str, str], dicts: AuthorityDicts,
-                    approximate: Dict[str, List[int]]) -> List[Entry]:
+                    approximate: Dict[str, Dict[str, List[int]]]) -> List[Entry]:
     """The entries of one article, exactly as step 02 resolved its terms.
 
     A subject term step 02 sent to the place column (a university, a mosque)
@@ -130,8 +130,8 @@ def article_entries(row: Dict[str, str], dicts: AuthorityDicts,
                 add(term, where, "match", [found])
             elif ambiguous:
                 add(term, where, "ambiguous", ambiguous)
-            elif approximate.get(term.lower()):
-                add(term, where, "approximate", approximate[term.lower()][:MAX_APPROXIMATE])
+            elif approximate.get(where, {}).get(term.lower()):
+                add(term, where, "approximate", approximate[where][term.lower()][:MAX_APPROXIMATE])
     return entries
 
 
@@ -200,16 +200,21 @@ def user_prompt(row: Dict[str, str], country: Optional[str], entries: Sequence[E
     return json.dumps(payload, ensure_ascii=False)
 
 
-def load_approximate(base: Path) -> Dict[str, List[int]]:
-    """Fuzzy candidates per unreconciled term, best first, from step 02's files."""
-    found: Dict[str, List[int]] = {}
-    for tag in ("spatial", "subject_and_topic"):
+def load_approximate(base: Path) -> Dict[str, Dict[str, List[int]]]:
+    """Fuzzy candidates per field and unreconciled term, best first, from step 02's files.
+
+    Kept apart by field: a place term must only be offered place records, and
+    a subject term only subject records, since the chosen id is written to
+    that field's column.
+    """
+    found: Dict[str, Dict[str, List[int]]] = {"place": {}, "subject": {}}
+    for tag, where in (("spatial", "place"), ("subject_and_topic", "subject")):
         path = Path(f"{base}_potential_reconciliation_{tag}.csv")
         if not path.exists():
             continue
         with path.open(encoding="utf-8") as handle:
             for r in csv.DictReader(handle):
-                ids = found.setdefault(r["Unreconciled Value"].lower(), [])
+                ids = found[where].setdefault(r["Unreconciled Value"].lower(), [])
                 if r["Item ID"].isdigit() and int(r["Item ID"]) not in ids:
                     ids.append(int(r["Item ID"]))
     return found

@@ -49,7 +49,7 @@ def _dicts():
 def test_entries_follow_step_02_including_redirects_and_ambiguity():
     row = {"Spatial AI": "Yirgou|Mars", "Subject AI": "Abdoulaye Ouédraogo|Université de Ouagadougou|"
            "Commission Nationale d'Organisation du Pèlerinage|CNOP"}
-    entries = check.article_entries(row, _dicts(), {"cnop": [579, 753, 654, 1]})
+    entries = check.article_entries(row, _dicts(), {"place": {}, "subject": {"cnop": [579, 753, 654, 1]}})
     got = [(e.term, e.where, e.status, e.candidates) for e in entries]
     assert got == [
         ("Yirgou", "place", "match", [14061]),
@@ -58,6 +58,21 @@ def test_entries_follow_step_02_including_redirects_and_ambiguity():
         ("Commission Nationale d'Organisation du Pèlerinage", "subject", "match", [579]),
         ("CNOP", "subject", "approximate", [579, 753, 654]),
     ]
+
+
+def test_approximate_candidates_stay_in_their_own_field(tmp_path):
+    """A place term is never offered a subject record, nor the reverse."""
+    base = tmp_path / "run"
+    header = "Unreconciled Value,Item ID\n"
+    (tmp_path / "run_potential_reconciliation_subject_and_topic.csv").write_text(
+        header + "Kano,9999\n", encoding="utf-8")
+    (tmp_path / "run_potential_reconciliation_spatial.csv").write_text(
+        header + "Tidjaniya,8888\n", encoding="utf-8")
+    approximate = check.load_approximate(base)
+    assert approximate == {"place": {"tidjaniya": [8888]}, "subject": {"kano": [9999]}}
+
+    entries = check.article_entries({"Spatial AI": "Kano", "Subject AI": "Tidjaniya"}, _dicts(), approximate)
+    assert entries == []
 
 
 def test_choices_outside_the_candidates_are_refused():
