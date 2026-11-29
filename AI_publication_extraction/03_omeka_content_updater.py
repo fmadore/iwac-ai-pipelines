@@ -126,6 +126,10 @@ def main() -> int:
         console.print(f"[red]✗[/] {exc}")
         return 1
 
+    if not RESULTS_DIR.exists():
+        console.print(f"[red]✗[/] Results folder not found: {RESULTS_DIR}")
+        return 1
+
     paths = sorted(p for p in RESULTS_DIR.glob("*.txt") if p.stem.isdigit())
     if args.item_ids:
         paths = [p for p in paths if int(p.stem) in args.item_ids]
@@ -153,10 +157,6 @@ def main() -> int:
         is_public=False,
     )
     console.print()
-
-    if not RESULTS_DIR.exists():
-        console.print(f"[red]✗[/] Results folder not found: {RESULTS_DIR}")
-        return 1
 
     # strip=False: OCR text is stored verbatim, leading/trailing layout included.
     updates = updates_from_directory(RESULTS_DIR, strip=False)

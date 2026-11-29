@@ -339,7 +339,7 @@ def _preview_table(citations: List[Citation], limit: int = 10) -> Table:
             citation.kind or "—",
             citation.year or "—",
             citation.raw[:78],
-            str(len(citation.cited_on_pages)) or "—",
+            str(len(citation.cited_on_pages)) if citation.cited_on_pages else "—",
         )
     return table
 

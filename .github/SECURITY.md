@@ -11,7 +11,9 @@ rather than as a public issue. Expect a reply within two weeks.
 These pipelines hold two kinds of credential, both read from a local `.env`
 that is git-ignored and never committed:
 
-- **AI provider API keys** — Gemini, OpenAI, Mistral, OpenRouter.
+- **AI provider API keys** — Gemini, OpenAI, Mistral, Anthropic, OpenRouter, and
+  `SELFHOSTED_LLM_API_KEY`, the token of a vLLM endpoint you run yourself
+  (`serving/`).
 - **Omeka S API keys** — `OMEKA_KEY_IDENTITY` and `OMEKA_KEY_CREDENTIAL`, which
   grant write access to a live archive.
 
@@ -25,6 +27,8 @@ Whole archival documents are sent to third-party model providers. OpenRouter
 requests are pinned to `data_collection: "deny"` so they are routed only to
 providers that, by OpenRouter's account, do not collect user data (set
 `OPENROUTER_ZDR=1` to require a formal zero-data-retention policy); the
-Gemini, OpenAI, and Mistral APIs are governed by those vendors' own terms. Anyone reusing this code on their own
+Gemini, OpenAI, Mistral and Anthropic APIs are governed by those vendors' own
+terms. A self-hosted endpoint sends nothing to a third party beyond whoever runs
+the machine it is on. Anyone reusing this code on their own
 collection should confirm that arrangement suits their material before running
 anything at scale.

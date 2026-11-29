@@ -44,15 +44,14 @@ from common.iwac_config import YOUTUBE_VIDEO_ITEM_SETS, YOUTUBE_VIDEO_TEMPLATE_I
 from common.log_redaction import configure_logging
 from common.omeka_client import OmekaClient
 
-from youtube_source import VideoWork, format_hms, parse_iso_duration, parse_video_id, write_work_list
+from youtube_source import (
+    VideoWork, canonical_watch_url, format_hms, parse_iso_duration, parse_video_id, write_work_list,
+)
 
 console = Console()
 
 SCRIPT_DIR = Path(__file__).parent.resolve()
 WORK_LIST_PATH = SCRIPT_DIR / "work" / "youtube_videos.json"
-
-#: Omeka returns at most 100 resources per page whatever is requested.
-PAGE_SIZE = 100
 
 
 def first_value(item: Dict[str, Any], term: str) -> str:
@@ -117,7 +116,7 @@ def to_video_work(item: Dict[str, Any]) -> Optional[VideoWork]:
         video_id=video_id,
         # Rebuilt from the id rather than passed through: a stored URL may carry
         # a `&t=` or tracking parameters, and the request should not.
-        url=f"https://www.youtube.com/watch?v={video_id}",
+        url=canonical_watch_url(video_id),
         title=str(item.get("o:title") or first_value(item, "dcterms:title")),
         identifier=first_value(item, "dcterms:identifier"),
         duration_seconds=parse_iso_duration(first_value(item, "dcterms:extent")),

@@ -163,10 +163,8 @@ LANGUAGE_LABELS_BY_CODE: Dict[str, str] = {
 AI_MODEL_ITEMS: Dict[str, Dict] = {
     "claude-opus-5": {"item_id": 79615, "display_title": "Claude Opus 5.0"},
     "claude-opus-4.6": {"item_id": 78528, "display_title": "Claude Opus 4.6"},
-    # Not an LLM registry key: no pipeline routes Claude. The key mirrors the
-    # item's ``dcterms:alternative`` (the API model id), as for
-    # ``gemini-3.5-transcribe``. Created 2026-10-11 for curator-approved
-    # subject links that Claude Opus 5.5 proposed in a Claude Code session.
+    # Created 2026-10-11 for curator-approved subject links that Claude Opus
+    # 5.5 proposed in a Claude Code session; the key is also its registry key.
     "claude-opus-5-5": {"item_id": 125262, "display_title": "Claude Opus 5.5"},
     "claude-haiku-5-5": {"item_id": 125443, "display_title": "Claude Haiku 5.5"},
     "claude-sonnet-5-5": {"item_id": 188959, "display_title": "Claude Sonnet 5.5"},

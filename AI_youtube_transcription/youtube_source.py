@@ -4,9 +4,11 @@ Three things live here so they cannot drift between the three numbered steps:
 
 * **URL handling** — Omeka stores the watch URL as a ``fabio:hasURL`` value, but
   Gemini only accepts the two canonical forms (``youtube.com/watch?v=<id>`` and
-  ``youtu.be/<id>``). Everything else — ``/shorts/``, ``/live/``, ``/embed/``,
-  ``m.youtube.com``, a playlist page — is rejected here rather than sent to the
-  API to fail with a bare ``400 INVALID_ARGUMENT``.
+  ``youtu.be/<id>``). A ``/watch`` URL on ``m.youtube.com`` or
+  ``music.youtube.com`` yields its id and is sent in the canonical form;
+  everything else — ``/shorts/``, ``/live/``, ``/embed/``, a playlist page — is
+  rejected here rather than sent to the API to fail with a bare
+  ``400 INVALID_ARGUMENT``.
 
 * **The chunk plan** — a request's video payload costs ~93–103 tokens per second
   of runtime, measured across four videos of this corpus: 32 tokens of audio plus
@@ -100,7 +102,8 @@ def parse_video_id(value: Optional[str]) -> Optional[str]:
     such as the ``&t=`` a copied link carries) and ``https://youtu.be/<id>``.
     Everything else is rejected, including the ``/shorts/``, ``/live/`` and
     ``/embed/`` paths, so a URL this pipeline accepts is one the ingester would
-    have accepted too.
+    have accepted too. The ``m.`` and ``music.`` hosts are read the same way;
+    :func:`canonical_watch_url` rebuilds the URL that is actually sent.
     """
     if not value:
         return None

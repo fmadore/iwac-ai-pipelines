@@ -215,8 +215,8 @@ MODEL_REGISTRY: Dict[str, ModelOption] = {
     # the new mid tier at half that. Efforts low … max (Terra also ``none``).
     # Rates and ladders from OpenAI's model pages as read by Kalamu
     # (``crates/catalog/catalog.json``, 2026-11-07); Kalamu's live run of
-    # 2026-11-03 answered cleanly on Terra. Not yet called from this repo and no
-    # Omeka authority item for either, so both sit only where nothing is stamped.
+    # 2026-11-03 answered cleanly on Terra. Not yet called from this repo, so
+    # both sit only in TEXT_FULL_MODELS (OCR correction) for now.
     "gpt-6.1-sol": ModelOption(
         "gpt-6.1-sol", PROVIDER_OPENAI, OPENAI_SOL_MODEL,
         "ChatGPT (GPT-6.1 Sol)",
@@ -582,7 +582,7 @@ MODEL_ALIASES = {
     "gemini-pro-latest": "gemini-pro",
     "hydrogen": "gemini-4-hydrogen",
     "carbon": "gemini-4-carbon",
-    "gemini-3.1-pro-preview": "gemini-pro",
+    "gemini-3.1-pro-preview": "gemini-3.1-pro",
     "gemini-3-pro-preview": "gemini-pro",
     "gemma": "gemma-4",
     "gemma-4-31b": "gemma-4",
