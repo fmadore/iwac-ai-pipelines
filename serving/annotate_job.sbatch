@@ -52,6 +52,7 @@ echo "==> output $OUTPUT"
 # including on scancel, which sends TERM. An orphaned vLLM would hold the GPU
 # for the rest of the allocation.
 vllm serve "$SERVE_MODEL" \
+  --revision "$SERVE_REVISION" \
   --host 127.0.0.1 \
   --port "$PORT" \
   --max-model-len "$SERVE_MAX_LEN" \
