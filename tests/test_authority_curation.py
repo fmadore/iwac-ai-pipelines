@@ -276,6 +276,77 @@ def test_filing_follows_the_template():
     assert filed["o:item_set"] == [{"o:id": 266}] and "dcterms:type" not in filed
 
 
+def test_newest_unsorted_run_ignores_the_link_count_cache(tmp_path):
+    import os
+
+    sort = _load("05_sort.py")
+    run = tmp_path / "unsorted_20261120"
+    run.mkdir()
+    (run / "plan_sort.csv").write_text("authority_id\n", encoding="utf-8")
+    (tmp_path / "unsorted_20261125").mkdir()  # no plan yet
+    cache = tmp_path / "unsorted_link_counts.json"
+    cache.write_text("{}", encoding="utf-8")
+    os.utime(cache, (run.stat().st_mtime + 60,) * 2)
+    assert sort.newest_unsorted_run(tmp_path) == run
+
+
+class RelocationClient:
+    """A stub already filed as a person, still cited through dcterms:spatial."""
+
+    base_url = "https://omeka.test/api"
+
+    def __init__(self, stub_id, doc_id):
+        self.items = {
+            stub_id: {"o:id": stub_id, "o:item_set": [{"o:id": cc.KINDS["persons"].item_set_id}]},
+            doc_id: {"o:id": doc_id, "dcterms:title": [{"type": "literal", "property_id": 1, "@value": "Article"}],
+                     "dcterms:spatial": [{"type": "resource:item", "property_id": 40,
+                                          "value_resource_id": stub_id}]},
+        }
+        self.doc_id = doc_id
+        self.patched = []
+
+    def get_property_id(self, term):
+        return {"dcterms:subject": 3, "dcterms:spatial": 40}.get(term, 1)
+
+    def get_item(self, item_id):
+        import copy
+        return copy.deepcopy(self.items.get(item_id))
+
+    def get_items(self, **filters):
+        doc = self.items[self.doc_id]
+        return [self.get_item(self.doc_id)] if doc.get("dcterms:spatial") else []
+
+    def update_item(self, item_id, data):
+        self.patched.append(item_id)
+        self.items[item_id] = data
+        return True
+
+
+def test_a_filed_stub_still_gets_its_links_relocated(tmp_path, monkeypatch):
+    import csv
+
+    sort = _load("05_sort.py")
+    run = tmp_path / "unsorted_1"
+    run.mkdir()
+    with (run / "plan_sort.csv").open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=["authority_id", "target", "status", "approve"])
+        writer.writeheader()
+        writer.writerow({"authority_id": 500, "target": "persons", "status": "ready", "approve": "yes"})
+    client = RelocationClient(500, 900)
+    monkeypatch.setattr(sort.OmekaClient, "from_env", classmethod(lambda cls: client))
+
+    assert sort.main(["--run", str(run), "--yes", "--no-backup"]) == 0
+    assert client.patched == [900]
+    doc = client.items[900]
+    assert "dcterms:spatial" not in doc and doc["dcterms:subject"][0]["value_resource_id"] == 500
+    log = next(run.glob("sorted_*.csv")).read_text(encoding="utf-8")
+    assert "already moved, links checked" in log
+
+    # Nothing left to move: running again is a no-op.
+    assert sort.main(["--run", str(run), "--yes", "--no-backup"]) == 0
+    assert client.patched == [900]
+
+
 class CountingClient:
     def __init__(self):
         self.calls = 0

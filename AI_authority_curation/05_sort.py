@@ -77,7 +77,13 @@ def value_count(item: Dict[str, Any]) -> int:
 
 
 def newest_unsorted_run(output_dir: Path) -> Optional[Path]:
-    runs = sorted(output_dir.glob("unsorted_*"), key=lambda p: p.stat().st_mtime)
+    """The newest unsorted run folder holding a plan.
+
+    ``01_collect.py`` keeps ``unsorted_link_counts.json`` in the same folder,
+    so the glob alone can pick a file.
+    """
+    runs = sorted((p for p in output_dir.glob("unsorted_*") if (p / "plan_sort.csv").is_file()),
+                  key=lambda p: p.stat().st_mtime)
     return runs[-1] if runs else None
 
 
@@ -212,8 +218,18 @@ def main(argv: Optional[List[str]] = None) -> int:
             if not item:
                 results.append({"authority_id": aid, "target": row["target"], "status": "not_found"})
                 continue
-            if UNSORTED_SET_ID not in {s.get("o:id") for s in item.get("o:item_set", [])}:
-                results.append({"authority_id": aid, "target": row["target"], "status": "already moved"})
+            sets = {s.get("o:id") for s in item.get("o:item_set", [])}
+            if UNSORTED_SET_ID not in sets:
+                # Filed by an earlier run whose link relocation may have stopped
+                # part-way. relocate_links() only touches documents that still
+                # link through the wrong property, so running it again is safe.
+                if KINDS[row["target"]].item_set_id not in sets:
+                    results.append({"authority_id": aid, "target": row["target"], "status": "already moved"})
+                    continue
+                links = relocate_links(client, aid, row["target"], topical_ids, guard.dry_run, sink)
+                status = ("already moved, links checked" if not links["link_failures"]
+                          else "already moved, CHECK FAILED")
+                results.append({"authority_id": aid, "target": row["target"], "status": status, **links})
                 continue
             original = copy.deepcopy(item)
             added = file_stub(item, row, props)
@@ -250,7 +266,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         tally[result["status"]] = tally.get(result["status"], 0) + 1
     console.print(count_table(sorted(tally.items()), title=guard.mode_label))
     console.print(f"Log: [cyan]{log_path}[/]")
-    return 0 if all(r["status"] in ("would_file", "filed, verified", "already moved") for r in results) else 1
+    done = ("would_file", "filed, verified", "already moved", "already moved, links checked")
+    return 0 if all(r["status"] in done for r in results) else 1
 
 
 if __name__ == "__main__":
