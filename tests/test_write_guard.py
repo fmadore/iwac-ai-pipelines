@@ -129,20 +129,39 @@ def test_no_backup_flag_is_honoured(tmp_path):
     assert guard.dump_backup([{"o:id": 1}], label="ner_links") is None
 
 
-def test_every_omeka_write_script_parses_argv():
-    """No write entry point may ignore argv.
+#: Calls that write to Omeka, directly or through a shared write step.
+OMEKA_WRITE_CALLS = (
+    "client.update_item(", "client.create_item(", ".delete_item(",
+    "update_item_resource_links(", "run_text_updates(", "run_link_update(",
+)
+
+#: What a write script must use: the guard's flags and gate, or the shared
+#: link write step, which builds them itself.
+WRITE_GUARD_MARKERS = ("add_write_guard_args", "WriteGuard", "run_link_update(")
+
+
+def _omeka_write_scripts():
+    repo_root = Path(__file__).resolve().parent.parent
+    scripts = sorted(repo_root.glob("AI_*/*.py")) + sorted(repo_root.glob("NotebookLM/*.py"))
+    for script in scripts:
+        source = script.read_text(encoding="utf-8")
+        if any(call in source for call in OMEKA_WRITE_CALLS):
+            yield script.relative_to(repo_root).as_posix(), source
+
+
+def test_every_omeka_write_script_parses_argv_and_uses_the_guard():
+    """No write entry point may ignore argv or skip the write guard.
 
     A script that PATCHes or POSTs to Omeka without an argument parser treats an
     unrecognised flag as consent to run — which is how ``--help`` PATCHed 630
     live items on 2026-08-02.
     """
-    repo_root = Path(__file__).resolve().parent.parent
-    writes = ("client.update_item(", "client.create_item(", "update_item_resource_links(")
+    scripts = dict(_omeka_write_scripts())
+    # A floor, so a renamed helper cannot silently empty the list.
+    assert len(scripts) >= 17, sorted(scripts)
 
-    offenders = []
-    for script in sorted(repo_root.glob("AI_*/*.py")) + sorted(repo_root.glob("NotebookLM/*.py")):
-        source = script.read_text(encoding="utf-8")
-        if any(call in source for call in writes) and "argparse" not in source:
-            offenders.append(script.relative_to(repo_root).as_posix())
-
-    assert offenders == [], f"Omeka write scripts with no argument parser: {offenders}"
+    no_parser = [name for name, source in scripts.items() if "argparse" not in source]
+    no_guard = [name for name, source in scripts.items()
+                if not any(marker in source for marker in WRITE_GUARD_MARKERS)]
+    assert no_parser == [], f"Omeka write scripts with no argument parser: {no_parser}"
+    assert no_guard == [], f"Omeka write scripts that skip the write guard: {no_guard}"
