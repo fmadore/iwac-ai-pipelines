@@ -22,6 +22,29 @@ def test_normalize_strips_accents_and_spacing():
     assert normalize_location_name("") == ""
 
 
+@pytest.mark.parametrize("a, b", [
+    ("Ouagadougou", "Ouagadougouu"),
+    ("Tidjaniya", "Tijaniya"),
+    ("Mohamed", "Mohamad"),
+    ("Amadou Bamba", "Ahmadou Bamba"),
+])
+def test_spelling_variants_are_candidates(a, b):
+    assert calculate_similarity(a, b) >= 0.88
+
+
+@pytest.mark.parametrize("a, b", [
+    ("Bamako", "Cotonou"),
+    ("Mali", "Mari"),          # short strings need 0.95
+    ("CNOP", "CNOPM"),
+    ("Moussa Traoré", "Moussa Touré"),
+    ("Ousmane Sy", "Ousmane Ba"),
+    ("religion", "religieux"),  # a generic term is not a variant of its neighbour
+    ("Islam", "Islamique"),
+])
+def test_different_words_stay_at_zero(a, b):
+    assert calculate_similarity(a, b) == 0.0
+
+
 def test_exact_match_scores_one():
     assert calculate_similarity("Bamako", "Bamako") == 1.0
 
@@ -327,3 +350,16 @@ def test_acronyms_match_only_in_capitals_when_asked():
 
     lenient, lenient_ambiguous, _ = build_authority_dict(client, ["854"])
     assert resolve_term("Foi", lenient, lenient_ambiguous) == ("23699", [])
+
+
+def test_an_acronym_beats_the_common_word_it_spells():
+    from common.reconciliation import resolve_term
+    client = FakeOmekaClient({
+        854: [_item(23699, "Front de la Oumma Islamique", ["FOI"])],
+        1: [_item(4242, "Foi")],
+    })
+    authority, ambiguous, _ = build_authority_dict(client, ["854", "1"], acronyms_need_capitals=True)
+    assert resolve_term("FOI", authority, ambiguous) == ("23699", [])
+    assert resolve_term("F.O.I", authority, ambiguous) == ("23699", [])
+    assert resolve_term("Foi", authority, ambiguous) == ("4242", [])
+    assert resolve_term("foi", authority, ambiguous) == ("4242", [])
