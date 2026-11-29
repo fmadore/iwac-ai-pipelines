@@ -349,6 +349,7 @@ class GeminiPageProcessor:
         total_pages = len(page_source)
         result = PdfResult(pdf_path=pdf_path, total_pages=total_pages)
         pages: List[Tuple[int, str]] = []
+        stop_error: Optional[QuotaExhaustedError] = None
 
         page_task = progress.add_task("[dim]  Pages", total=total_pages) if progress else None
 
@@ -369,6 +370,7 @@ class GeminiPageProcessor:
                     result.failed_pages.append(page_num)
 
             except QuotaExhaustedError as exc:
+                stop_error = exc
                 remaining = total_pages - page_idx
                 self.console.print(
                     f"  [red]✗ {exc}[/]\n  Completed {result.successful_pages}/{total_pages} "
@@ -414,7 +416,8 @@ class GeminiPageProcessor:
         self._report(result)
 
         if result.quota_exhausted:
-            raise QuotaExhaustedError("Daily quota exhausted")
+            # The original, so a ServedModelMismatchError keeps its class and message.
+            raise stop_error
 
         return result
 

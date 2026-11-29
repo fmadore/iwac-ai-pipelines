@@ -41,7 +41,6 @@ import logging
 import random
 import sys
 import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
@@ -61,6 +60,8 @@ from common.llm_provider import (  # noqa: E402
 )
 from common.log_redaction import configure_logging  # noqa: E402
 from common.omeka_client import OmekaClient  # noqa: E402
+from common.outcomes import pool_until_quota  # noqa: E402
+from common.rate_limiter import QuotaExhaustedError  # noqa: E402
 from common.reconciliation import resolve_term  # noqa: E402
 from common.reconciliation_cli import (  # noqa: E402
     SPATIAL_COLUMN,
@@ -326,17 +327,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return record
 
     failed = 0
-    with standard_progress(console) as progress, ThreadPoolExecutor(max_workers=args.workers) as pool:
+    stopped: Optional[QuotaExhaustedError] = None
+    with standard_progress(console) as progress:
         task = progress.add_task("Checking articles", total=len(pending))
-        futures = {pool.submit(check, *job): job[0]["o:id"] for job in pending}
-        for future in as_completed(futures):
-            try:
-                record = future.result()
-                results[record["o:id"]] = record
-            except Exception as exc:  # one article's failure must not stop the run
-                failed += 1
-                logger.error("Article %s failed: %s", futures[future], exc)
-            progress.advance(task)
+        try:
+            for job, record, exc in pool_until_quota(lambda job: check(*job), pending, workers=args.workers):
+                if exc is None:
+                    results[record["o:id"]] = record
+                else:  # one article's failure must not stop the run
+                    failed += 1
+                    logger.error("Article %s failed: %s", job[0]["o:id"], exc)
+                progress.advance(task)
+        except QuotaExhaustedError as exc:  # stop, but still write what was checked
+            stopped = exc
 
     decisions_path = base.with_name(f"{base.name}_context_decisions.csv")
     tally: Dict[str, int] = {}
@@ -365,7 +368,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     console.print(f"Checked CSV: [cyan]{out_csv}[/]\nDecisions:   [cyan]{decisions_path}[/]")
     if failed:
         console.print(f"[red]{failed} article(s) failed and were left out; re-run to retry them.[/]")
-    return 1 if failed else 0
+    if stopped is not None:
+        console.print(f"[red]Stopped: {stopped}. Unchecked articles were left out; "
+                      "re-run to resume once the quota or model is back.[/]")
+    return 1 if failed or stopped else 0
 
 
 if __name__ == "__main__":

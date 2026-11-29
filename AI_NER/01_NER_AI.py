@@ -105,6 +105,7 @@ from common.llm_provider import (  # noqa: E402
     PROVIDER_SELFHOSTED,
 )
 from common.log_redaction import configure_logging
+from common.rate_limiter import QuotaExhaustedError  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -457,6 +458,8 @@ def process_single_item(item: Dict[str, Any], writer: csv.DictWriter,
         row['Spatial AI'] = clean_apostrophes('|'.join(locations))
         writer.writerow(row)
         return 'success'
+    except QuotaExhaustedError:
+        raise  # a dead quota or a rerouted model stops the run; rows written so far are kept
     except Exception as e:
         logger.error(f"Error processing item {item.get('o:id')}: {e}")
         return 'failed'
@@ -513,14 +516,27 @@ async def process_items_async(items: List[Dict[str, Any]], output_csv: str, stat
                               ner_fn: Callable[[str], NERResult], progress: Progress,
                               task_id, *, resume: bool = False) -> None:
     semaphore = asyncio.Semaphore(batch_size)
+    stopped: List[QuotaExhaustedError] = []
+
     async def worker(item: Dict[str, Any], writer):
         async with semaphore:
-            await process_item_async(item, writer, stats, spatial_filter, ner_fn, progress, task_id)
+            if stopped:
+                return
+            try:
+                await process_item_async(item, writer, stats, spatial_filter, ner_fn, progress, task_id)
+            except QuotaExhaustedError as exc:
+                stopped.append(exc)
+
+    # Workers catch the quota error themselves, so gather() waits for every
+    # in-flight item to finish writing before the file closes.
     with durable_csv_writer(output_csv, resume=resume) as writer:
-        tasks = [worker(item, writer) for item in items]
-        for chunk_start in range(0, len(tasks), batch_size):
-            chunk = tasks[chunk_start:chunk_start + batch_size]
-            await asyncio.gather(*chunk)
+        for chunk_start in range(0, len(items), batch_size):
+            await asyncio.gather(*(worker(item, writer)
+                                   for item in items[chunk_start:chunk_start + batch_size]))
+            if stopped:
+                break
+    if stopped:
+        raise stopped[0]
 
 # ---------------------------------------------------------------------------
 # Summary
@@ -816,6 +832,10 @@ def main() -> int:
 
         summarize(stats, setup.output_csv, setup.llm_client.usage)
         return int(stats.failed_items > 0)
+    except QuotaExhaustedError as exc:
+        console.print(f"[red]✗ Stopped:[/] {exc}\nRows written so far are kept; "
+                      "re-run to resume once the quota or model is back.")
+        return 1
     except (CheckpointMismatch, ValueError) as exc:
         console.print(f"[red]✗[/] {exc}")
         return 1

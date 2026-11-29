@@ -1,5 +1,10 @@
 """Exit status for batch jobs: an incomplete operation is not success."""
-from typing import Mapping
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any, Callable, Iterable, Iterator, Mapping, Optional, Tuple, TypeVar
+
+from common.rate_limiter import QuotaExhaustedError
+
+J = TypeVar("J")
 
 
 def batch_exit_code(counts: Mapping[str, int], *, stopped: bool = False) -> int:
@@ -7,3 +12,33 @@ def batch_exit_code(counts: Mapping[str, int], *, stopped: bool = False) -> int:
     return int(stopped or any(counts.get(key, 0) for key in (
         "failed", "errors", "not_found", "empty", "incomplete", "cancelled",
     )))
+
+
+def pool_until_quota(
+    fn: Callable[[J], Any], jobs: Iterable[J], *, workers: int,
+) -> Iterator[Tuple[J, Any, Optional[BaseException]]]:
+    """Run ``fn`` over ``jobs`` on a thread pool, yielding ``(job, result, error)``.
+
+    An ordinary exception is yielded as that job's ``error`` for the caller to
+    count. A ``QuotaExhaustedError`` — a dead quota, or the
+    ``ServedModelMismatchError`` of a rerouted model — is not one item's
+    failure: the jobs not yet started are cancelled, those already running
+    finish and are yielded so what they saved is counted, and the error is
+    then raised.
+    """
+    stop: Optional[QuotaExhaustedError] = None
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(fn, job): job for job in jobs}
+        for future in as_completed(futures):
+            if future.cancelled():
+                continue
+            error = future.exception()
+            if isinstance(error, QuotaExhaustedError):
+                if stop is None:
+                    stop = error
+                    for pending in futures:
+                        pending.cancel()
+                continue
+            yield futures[future], (None if error else future.result()), error
+    if stop is not None:
+        raise stop

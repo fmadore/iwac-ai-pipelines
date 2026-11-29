@@ -68,7 +68,7 @@ modules in depth; the rest are only described here:
 | `checkpoint.py` | Atomic JSON checkpoints for resumable runs: a stored fingerprint of model, prompt and input decides resume vs. regenerate; `read_checkpoint_context()` is how a write step learns which model made the file it uploads |
 | `artifacts.py` | The `.artifact.json` sidecar beside each output file: invalidated before generation, committed last with source and output hashes; `validated_model()` refuses mixed or tampered output before a write step builds a single PATCH |
 | `run_context.py` | `model_context()`: the model and configuration a run *sends*, after the same clamping the client applies — what checkpoints and sidecars record |
-| `outcomes.py` | `batch_exit_code()`: failed, missing, empty or incomplete requested items make a batch exit non-zero |
+| `outcomes.py` | `batch_exit_code()`: failed, missing, empty or incomplete requested items make a batch exit non-zero; `pool_until_quota()`: a thread pool that yields each job's result or error but stops — pending jobs cancelled, the error re-raised — on `QuotaExhaustedError` |
 | `instrument.py` | The model/reasoning/prompt identity that offline sentiment annotation, shard merging and cache import compare |
 | `log_redaction.py` | `configure_logging()`, called at the top of every entry point's `main()` and never at import: root logger, `httpx` held at WARNING, and credential redaction, which masks Omeka and provider keys in anything urllib3 or an SDK logs — Omeka only accepts credentials as query parameters and `requests` echoes the URL in its error messages |
 | `console_utils.py` | `standard_progress()`, `key_value_table()`, `count_table()` — one definition of the rich furniture every pipeline prints |
