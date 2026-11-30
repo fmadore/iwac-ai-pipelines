@@ -23,9 +23,19 @@ the changelog tells stories.
   worldwide organisation 76335). `03` wrote 354 spatial and 2,649 subject links
   on 1,548 articles, annotated Claude Haiku 5.5
   (`AI_NER/output/_pre_write_ner_links_20261126T143101Z_c8a12893.jsonl`).
-- Left for the leftovers review: Beninese departments with no record
-  (Atlantique, Zou, Littoral, Plateau, Collines), the Assemblée nationale and
-  ministries of Bénin, Place Idi and the Cotonou mosques.
+- 2026-11-30, the leftovers: 330 clusters (subjects ≥ 5 mentions, places ≥ 3)
+  reviewed by eleven Haiku batches, then decided by the curator. Written
+  (`AI_authority_curation/output/ner_benin_20261130T073237/`): 118 records
+  created (the Assemblée nationale and ministries "(Bénin)", Zou and three
+  generic-named departments with the country, the Fonds koweïtien under its
+  full name, SOBEMAP expanded, Cotonou and Parakou quarters and Place Idi
+  grounds qualified by town, "Imam Djamiou" as a subject), 81 stubs filed with
+  descriptions and 27 categories, alternatives on 34 records ("Kobourou" on
+  Parakou, "Cotonou-Centre" on Cotonou), and stub 15061 merged into Azizou
+  Chabi Imorou (125461). Refused: the bare "Place Idi", "Mosquée de Zongo" and
+  "Joncquet", and the generic "Comité d'organisation du Hadj" as a name of
+  127882. Ten items wait in the registry, among them the four prefecture pairs
+  (Ouémé-Plateau, Borgou-Alibori…).
 
 ### 2026-11-26 — Batch mode for scholarly OCR
 

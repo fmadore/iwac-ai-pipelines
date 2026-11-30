@@ -66,3 +66,20 @@ date,action,records,value,status,decided_by,note,source
 2026-11-25,delete,14597,CONACO,done,curator,deletion confirmed in Omeka,decision_log.py check-deletes
 2026-11-26,split,60482 226113,Borgou,done,curator,"60482 is the Togolese canton (Kpendjal), retitled Borgou (Togo); the Benin department became 226113 with 79 documents",AI_NER Bénin run 2026-11-26
 2026-11-26,title,60482,Borgou (Togo),done,curator,was Borgou,AI_NER Bénin run 2026-11-26
+2026-11-30,alternative,127882,Comité d'organisation du Hadj,rejected,curator via plan,"Record describes 1972-1983; snippets are 2011-2015, same body assumed. Stub 13103 (Comité technique d'organisation du Hadj) may also be this body.",output/ner_benin_20261130T073237
+2026-11-30,merge,125461 15061,Chabi Imorou,done,curator via plan,Chabi Imorou merged into Azizou Chabi Imorou,output/ner_benin_20261130T073237
+2026-11-30,delete,15061,Chabi Imorou,pending,curator,"merged loser, no links left",output/ner_benin_20261130T073237
+2026-11-30,create,,Place Idi,rejected,curator,bare 'Place Idi' is the prayer ground of every town; only town-qualified Place Idi records,output/ner_benin_20261130T073237
+2026-11-30,create,,Place Ldi,rejected,curator,OCR form of the bare Place Idi,output/ner_benin_20261130T073237
+2026-11-30,create,,Mosquée de Zongo,rejected,curator,bare: Zongo mosques exist in every country,output/ner_benin_20261130T073237
+2026-11-30,create,,Joncquet,rejected,curator,bare form; the mosque is 460,output/ner_benin_20261130T073237
+2026-11-30,links,76335 96,Ahmadiyya,done,curator,"bare 'Ahmadiyya' links to the worldwide organisation 76335, not the subject 96",output/ner_benin_20261130T073237
+2026-11-30,create,,Communauté Musulmane du Bénin,pending,curator,may be the Union islamique du Bénin under another name,output/ner_benin_20261130T073237
+2026-11-30,create,,Association Islamique pour la Culture et le Développement,pending,curator,AICD; may be 776 (ADCI),output/ner_benin_20261130T073237
+2026-11-30,create,,Afrique,pending,curator,continent record? snippets use it generically; 25017 is the notice Afriques,output/ner_benin_20261130T073237
+2026-11-30,create,,Communauté musulmane de Porto-Novo,pending,curator,may be the Conseil de la Communauté musulmane de Porto-Novo (60965),output/ner_benin_20261130T073237
+2026-11-30,create,,Infosec (Cotonou),pending,curator,name never expanded,output/ner_benin_20261130T073237
+2026-11-30,create,,Mission de Banamè,pending,curator,official name to check (Mission or Église de Banamè),output/ner_benin_20261130T073237
+2026-11-30,hold,,Ouémé-Plateau | Borgou-Alibori | Mono-Couffo | Atacora-Donga,pending,curator,"prefecture pairs: no record created; record each, or link both departments?",output/ner_benin_20261130T073237
+2026-11-30,hold,14944,Union islamique du Borgou,pending,curator,stub 14944 not filed: identity to confirm,output/ner_benin_20261130T073237
+2026-11-30,alternative,575,Association pour l'Appel à l'Islam,pending,curator,held: may be the AAOIB (also pending),output/ner_benin_20261130T073237
