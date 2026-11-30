@@ -85,3 +85,15 @@ date,action,records,value,status,decided_by,note,source
 2026-11-30,alternative,575,Association pour l'Appel à l'Islam,pending,curator,held: may be the AAOIB (also pending),output/ner_benin_20261130T073237
 2026-11-30,hold,,Ouémé-Plateau | Borgou-Alibori | Mono-Couffo | Atacora-Donga,done,curator,curator: create the prefecture pairs; all six created,output/benin_prefectures_20261130
 2026-11-30,delete,15061,Chabi Imorou,done,curator,deletion confirmed in Omeka,decision_log.py check-deletes
+2026-11-30,create,,Association pour l'Appel et l'Orientation à l'Islam et de Bienfaisance,done,curator,created as 230944; distinct from the AMAI (575),output/curator_decisions_20261130
+2026-11-30,alternative,73314,Ba-Traoré Aboubakar,done,curator,added,output/curator_decisions_20261130
+2026-11-30,hold,27770,Moumouni Koumaï,rejected,curator,dropped: stub left as is,output/ner_togo_20261120T104127
+2026-11-30,links,23504 61550 64721,Moustapha Diaby,done,curator,links removed: the text never names him,output/curator_decisions_20261130
+2026-11-30,create,,Communauté Musulmane du Bénin,rejected,curator,not created,output/ner_benin_20261130T073237
+2026-11-30,create,,Association Islamique pour la Culture et le Développement,rejected,curator,"same body as 776 (ADCI), which took the name and AICD as alternatives",output/curator_decisions_20261130
+2026-11-30,create,,Afrique,rejected,curator,too vague,output/ner_benin_20261130T073237
+2026-11-30,create,,Communauté musulmane de Porto-Novo,rejected,curator,not created,output/ner_benin_20261130T073237
+2026-11-30,create,,Infosec (Cotonou),rejected,curator,unidentified; not created,output/ner_benin_20261130T073237
+2026-11-30,create,,Mission de Banamè,done,curator,"created as 230948 under its full name, Très Sainte Église de Jésus-Christ, Mission de Banamè",output/curator_decisions_20261130
+2026-11-30,hold,14944,Union islamique du Borgou,rejected,curator,stub not filed,output/ner_benin_20261130T073237
+2026-11-30,alternative,575,Association pour l'Appel à l'Islam,done,curator,added with three other forms; the AAOIB (230944) is distinct,output/curator_decisions_20261130

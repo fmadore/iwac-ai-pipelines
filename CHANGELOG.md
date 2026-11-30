@@ -42,6 +42,11 @@ the changelog tells stories.
   articles (`AI_NER/output/_pre_write_ner_links_20261130T094818Z_1147b986.jsonl`).
   The subject potential-match step of `02` took about an hour this time,
   against a minute before; not yet looked into.
+- The registry's twelve open items decided by the curator: the AAOIB created
+  (230944, distinct from the AMAI, which took four forms of its name), the
+  Très Sainte Église de Jésus-Christ, Mission de Banamè created (230948), AICD
+  added to the ADCI (776), "Ba-Traoré Aboubakar" to 73314, the two Diaby links
+  on 61550 and 64721 removed; the rest refused. Nothing is pending.
 
 ### 2026-11-26 — Batch mode for scholarly OCR
 
