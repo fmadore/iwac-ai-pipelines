@@ -34,8 +34,14 @@ the changelog tells stories.
   Parakou, "Cotonou-Centre" on Cotonou), and stub 15061 merged into Azizou
   Chabi Imorou (125461). Refused: the bare "Place Idi", "Mosquée de Zongo" and
   "Joncquet", and the generic "Comité d'organisation du Hadj" as a name of
-  127882. Ten items wait in the registry, among them the four prefecture pairs
-  (Ouémé-Plateau, Borgou-Alibori…).
+  127882. Nine items wait in the registry.
+- The same day, on the curator's word, the six former prefectures that paired
+  two departments (Atacora-Donga … Zou-Collines, 229605–229615). `AI_NER/02`
+  re-run (places 81.1 %, subjects 63.6 %), the context check on the 1,013
+  articles concerned, then `03` wrote 492 spatial and 727 subject links on 791
+  articles (`AI_NER/output/_pre_write_ner_links_20261130T094818Z_1147b986.jsonl`).
+  The subject potential-match step of `02` took about an hour this time,
+  against a minute before; not yet looked into.
 
 ### 2026-11-26 — Batch mode for scholarly OCR
 
