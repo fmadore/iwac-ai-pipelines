@@ -99,3 +99,12 @@ def test_checked_file_keeps_the_provenance_of_the_ner_run(tmp_path):
         {"version": 1, "context": {"model_key": "claude-haiku-5-5"}, "entries": {}}), encoding="utf-8")
     checked = tmp_path / "country_x_processed_claude_haiku_5_5_reconciled_checked.csv"
     assert provenance_model_key(checked) == "claude-haiku-5-5"
+
+
+def test_a_re_described_candidate_changes_the_request_that_keys_reuse():
+    """The journal key hashes the request itself, so new evidence is re-checked."""
+    entry = check.Entry(n=1, term="Yirgou", where="place", status="match", candidates=[14061])
+    row = {"o:id": "7", "Title": "T", "bibo:content": "texte"}
+    before = check.user_prompt(row, "Burkina Faso", [entry], {14061: {"title": "Yirgou", "description": "village"}})
+    after = check.user_prompt(row, "Burkina Faso", [entry], {14061: {"title": "Yirgou", "description": "commune"}})
+    assert before != after

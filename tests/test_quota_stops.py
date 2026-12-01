@@ -112,6 +112,23 @@ def test_pool_stops_on_quota_and_yields_ordinary_errors():
     assert max(started) <= 3  # the queued jobs were cancelled
 
 
+def test_pool_can_treat_any_escaped_error_as_fatal():
+    """The offline annotator: one escaped error must not run the whole queue."""
+    from common.outcomes import pool_until_quota
+
+    started = []
+
+    def fn(job):
+        started.append(job)
+        if job == 0:
+            raise RuntimeError("model route gone")
+        return job
+
+    with pytest.raises(RuntimeError):
+        list(pool_until_quota(fn, range(10), workers=1, stop_on_error=True))
+    assert max(started) <= 1  # the queued jobs were cancelled
+
+
 # --- AI_summary/02 ------------------------------------------------------------
 
 summary = _load("summary_quota", "AI_summary/02_AI_generate_summaries.py")

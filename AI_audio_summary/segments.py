@@ -20,6 +20,7 @@ fixed-length segment numbers only line up when the length is identical.
 Files written before this field existed parse fine (the field is ``None``).
 """
 
+import json
 import re
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -27,6 +28,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 # Add repo root to path for shared imports
 import sys as _sys
 _sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from common.checkpoint import atomic_write_text, sha256_file
 from common.ffmpeg_utils import cleanup_files, sanitize_stem, split_audio
 
 from rich.console import Console
@@ -58,6 +60,10 @@ _SEGMENT_LENGTH_RE = re.compile(rf"^{SEGMENT_LENGTH_FIELD}: (\d+) minutes?$", re
 _SEGMENT_FILE_RE = re.compile(r"^segment_(\d+)\..+$")
 
 _HEADER_SEPARATOR = "=" * 50
+
+# Written beside the segments once the last one is on disk. Segments without
+# it, or whose files no longer match it, are an interrupted split.
+SPLIT_MANIFEST = "split.json"
 
 
 # ---------------------------------------------------------------------------
@@ -351,6 +357,36 @@ def find_existing_segments(audio_file_path: Path, segment_root: Path) -> List[Pa
     return [path for _, path in found]
 
 
+def _split_record(source: Path, parts: Sequence[Path], segment_minutes: int) -> Dict:
+    return {
+        "source_sha256": sha256_file(source),
+        "segment_minutes": segment_minutes,
+        "segments": [{"name": p.name, "bytes": p.stat().st_size} for p in parts],
+    }
+
+
+def write_split_manifest(source: Path, output_dir: Path, parts: Sequence[Path], segment_minutes: int) -> None:
+    """Commit a finished split: written last, so its presence means complete."""
+    atomic_write_text(
+        output_dir / SPLIT_MANIFEST,
+        json.dumps(_split_record(source, parts, segment_minutes), indent=2),
+    )
+
+
+def split_is_complete(source: Path, output_dir: Path, existing: Sequence[Path], segment_minutes: int) -> bool:
+    """Whether *existing* segments are exactly the committed split of *source*.
+
+    A split interrupted after ``segment_01`` leaves one file and no manifest;
+    accepting it would pass the first chunk off as the whole recording.
+    """
+    manifest = output_dir / SPLIT_MANIFEST
+    try:
+        recorded = json.loads(manifest.read_text(encoding="utf-8"))
+        return recorded == _split_record(source, existing, segment_minutes)
+    except (OSError, ValueError):
+        return False
+
+
 def split_audio_file(
     audio_file_path: Path,
     segment_root: Path,
@@ -370,17 +406,24 @@ def split_audio_file(
     Returns:
         Segment file paths (or ``[audio_file_path]`` if no split applied).
     """
+    output_dir = segment_root / sanitize_stem(audio_file_path.stem)
     existing = find_existing_segments(audio_file_path, segment_root)
     if existing:
+        if split_is_complete(audio_file_path, output_dir, existing, segment_minutes):
+            console.print(
+                f"[green]✓[/] Found [bold]{len(existing)}[/] existing segment(s) for '[cyan]{audio_file_path.name}[/]'"
+            )
+            return existing
         console.print(
-            f"[green]✓[/] Found [bold]{len(existing)}[/] existing segment(s) for '[cyan]{audio_file_path.name}[/]'"
+            f"[yellow]⚠[/] Discarding {len(existing)} unverified segment(s) for "
+            f"'[cyan]{audio_file_path.name}[/]' (interrupted or different split) — re-splitting"
         )
-        return existing
+        cleanup_files(existing + [output_dir / SPLIT_MANIFEST], remove_parents=False)
 
-    output_dir = segment_root / sanitize_stem(audio_file_path.stem)
     parts = split_audio(audio_file_path, output_dir, segment_minutes)
 
     if len(parts) > 1:
+        write_split_manifest(audio_file_path, output_dir, parts, segment_minutes)
         console.print(
             f"[green]✓[/] Split '[cyan]{audio_file_path.name}[/]' into [bold]{len(parts)}[/] segment(s) "
             f"of up to {segment_minutes} minutes each."
@@ -396,6 +439,8 @@ def cleanup_temp_segments(original_audio_file: Path, segment_paths: List[Path]) 
         return
 
     to_remove = [p for p in segment_paths if p != original_audio_file]
+    manifests = {p.parent / SPLIT_MANIFEST for p in to_remove}
+    cleanup_files([m for m in manifests if m.exists()], remove_parents=False)
     cleanup_files(to_remove, remove_parents=True)
     for p in to_remove:
         if not p.exists():

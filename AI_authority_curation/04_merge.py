@@ -227,6 +227,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 1
     if not rows:
         console.print("Nothing approved to merge.")
+        decision_log.record_refusals([plan], f"output/{run_dir.name}", console, dry_run=args.dry_run)
         return 0
 
     guard = WriteGuard.from_args(args, default_backup_dir=run_dir / "backups")

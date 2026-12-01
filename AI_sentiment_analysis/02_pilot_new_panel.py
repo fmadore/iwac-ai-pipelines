@@ -59,7 +59,7 @@ from rich import box
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.omeka_client import OmekaClient
 from common.llm_provider import build_llm_client, get_model_option, LLMConfig, BaseLLMClient
-from common.checkpoint import atomic_write_text
+from common.checkpoint import atomic_write_text, sha256_text
 from common.console_utils import standard_progress
 from common.log_redaction import configure_logging
 
@@ -211,14 +211,31 @@ def sample_articles(
 # MAIN
 # ============================================================================
 
+def panel_identity(models: "PilotModels") -> Dict[str, Dict[str, str]]:
+    """What answered: model id and effective reasoning per selected member."""
+    return {
+        prefix: {"model_id": models.model_ids[prefix],
+                 "reasoning": PANEL_REASONING_EFFECTIVE[prefix]}
+        for prefix in models.clients
+    }
+
+
 def load_partial(
-    path: Path, prompt_id: str, logger: logging.Logger
+    path: Path,
+    prompt_id: str,
+    logger: logging.Logger,
+    *,
+    panel: Optional[Dict[str, Dict[str, str]]] = None,
+    sources: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Dict[int, Dict[str, Any]]]:
     """Read repeats already recorded for this run: item_id -> run index -> result.
 
     Records written under a *different* prompt are ignored rather than reused.
     Resuming across a prompt edit would silently mix two instruments in one
-    pilot, which is precisely what the pilot exists to rule out.
+    pilot, which is precisely what the pilot exists to rule out. The same holds
+    for a different panel (*panel*, from :func:`panel_identity`) and for an
+    article whose text has changed (*sources*, item id -> text hash): a record
+    lacking either field cannot show it matches and is not reused.
 
     A torn final line is skipped: it is the expected shape of an interrupted
     run, which is the case this file is for.
@@ -240,6 +257,12 @@ def load_partial(
         if record.get("prompt") != prompt_id:
             skipped_prompt += 1
             continue
+        if panel is not None and record.get("panel") != panel:
+            skipped_prompt += 1
+            continue
+        if sources is not None and record.get("source_sha256") != sources.get(str(record.get("item_id"))):
+            skipped_prompt += 1
+            continue
         item_id, run_index = str(record.get("item_id")), record.get("run")
         if item_id and isinstance(run_index, int) and isinstance(record.get("result"), dict):
             done.setdefault(item_id, {})[run_index] = record["result"]
@@ -248,7 +271,8 @@ def load_partial(
 
     if skipped_prompt:
         logger.warning(
-            f"Ignored {skipped_prompt} cached repeat(s) from a different prompt."
+            f"Ignored {skipped_prompt} cached repeat(s) from a different prompt, "
+            "panel or article text."
         )
     if malformed:
         logger.warning(f"Skipped {malformed} unreadable line(s) in {path.name}.")
@@ -400,12 +424,18 @@ def annotate_articles(
             runs = []
             for run_index in range(repeats):
                 run = cached.get(run_index)
+                # A repeat is reused only if it holds exactly the members the
+                # manifest will name; anything else would misreport the panel.
+                if run is not None and set(run) != set(models.clients):
+                    run = None
                 if run is None:
                     run = analyze_with_all_models(
                         content, models.clients, system_prompt, logger, models.labels
                     )
                     partial.write(json.dumps({
                         "prompt": prompt_id,
+                        "panel": panel_identity(models),
+                        "source_sha256": sha256_text(content),
                         "item_id": item_id,
                         "run": run_index,
                         "result": run,
@@ -552,7 +582,11 @@ def main() -> int:
     # one of them — the same all-or-nothing failure the production cache was
     # rewritten to remove.
     partial_path = out_path.with_suffix(".partial.jsonl")
-    done = load_partial(partial_path, prompt_id, logger)
+    done = load_partial(
+        partial_path, prompt_id, logger,
+        panel=panel_identity(models),
+        sources={str(a.get("o:id")): sha256_text(get_item_content(a)) for a in articles},
+    )
     if done:
         console.print(
             f"[green]✓[/] Resuming: [bold]{sum(len(r) for r in done.values())}[/] "

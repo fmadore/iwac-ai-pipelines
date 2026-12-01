@@ -15,7 +15,7 @@ def batch_exit_code(counts: Mapping[str, int], *, stopped: bool = False) -> int:
 
 
 def pool_until_quota(
-    fn: Callable[[J], Any], jobs: Iterable[J], *, workers: int,
+    fn: Callable[[J], Any], jobs: Iterable[J], *, workers: int, stop_on_error: bool = False,
 ) -> Iterator[Tuple[J, Any, Optional[BaseException]]]:
     """Run ``fn`` over ``jobs`` on a thread pool, yielding ``(job, result, error)``.
 
@@ -25,15 +25,19 @@ def pool_until_quota(
     failure: the jobs not yet started are cancelled, those already running
     finish and are yielded so what they saved is counted, and the error is
     then raised.
+
+    With ``stop_on_error`` every exception is treated that way — for a job
+    whose ``fn`` records ordinary failures itself, so anything that escapes it
+    is a bug or a dead backend and must not consume the rest of the queue.
     """
-    stop: Optional[QuotaExhaustedError] = None
+    stop: Optional[BaseException] = None
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {pool.submit(fn, job): job for job in jobs}
         for future in as_completed(futures):
             if future.cancelled():
                 continue
             error = future.exception()
-            if isinstance(error, QuotaExhaustedError):
+            if isinstance(error, QuotaExhaustedError) or (stop_on_error and error is not None):
                 if stop is None:
                     stop = error
                     for pending in futures:

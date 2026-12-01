@@ -249,6 +249,21 @@ def refusals_from_plan(path: Path, source: str) -> List[Decision]:
     return found
 
 
+def record_refusals(plans: Sequence[Path], source: str, console: Console, *, dry_run: bool,
+                    path: Optional[Path] = None) -> int:
+    """Record the refusals in *plans* on a live run, whatever was approved.
+
+    Called on the "nothing approved" path too: a plan holding only refusals is
+    still the curator's decision, and a later plan must not propose it again.
+    """
+    if dry_run:
+        return 0
+    recorded = append([d for plan in plans for d in refusals_from_plan(plan, source)], path or REGISTRY)
+    if recorded:
+        console.print(f"{recorded} refusal(s) recorded in decisions.csv")
+    return recorded
+
+
 # --- Command line --------------------------------------------------------------
 
 def show(console: Console, decisions: Sequence[Decision], title: str) -> None:

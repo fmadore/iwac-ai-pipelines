@@ -158,6 +158,16 @@ def clean_result(result: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def same_text(record: Dict[str, Any]) -> Dict[str, Any]:
+    """Cache-match arguments for "already imported from this same text".
+
+    A cached answer without a hash does not count as this hashed one, so a
+    re-import adds the hash instead of being skipped.
+    """
+    source = record.get("source_sha256")
+    return {"source_sha256": source, "allow_unhashed": False} if source else {}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Seed the sentiment cache from an offline annotation run. "
@@ -226,7 +236,7 @@ def main() -> int:
 
     already = sum(
         1 for record in importable
-        if cache.has(record["item_id"], args.model, **expected)
+        if cache.has(record["item_id"], args.model, **expected, **same_text(record))
     )
     to_write = len(importable) - already
 
@@ -261,13 +271,16 @@ def main() -> int:
     written = 0
     with cache:
         for record in importable:
-            if cache.has(record["item_id"], args.model, **expected):
+            if cache.has(record["item_id"], args.model, **expected, **same_text(record)):
                 continue
             cache.put(
                 record["item_id"],
                 args.model,
                 clean_result(record.get("result") or {}),
                 **expected,
+                # The hash of the text the cluster read: 01 compares it with
+                # the item's current text before reusing this answer.
+                source_sha256=record.get("source_sha256") or "",
             )
             written += 1
 

@@ -32,6 +32,12 @@ Records also carry the exact model id, reasoning setting, and prompt hash. Those
 fields are part of cache identity: changing a model snapshot or prompt must
 never make an older answer look reusable merely because its panel slot kept the
 same friendly name.
+
+Since 2026-12 records also carry ``source_sha256``, the hash of the article
+text the model read. A lookup that passes the current hash misses a record made
+from other text (revised OCR). Older records have no hash: they match unless
+the caller passes ``allow_unhashed=False``, and :meth:`count_unhashed` lets the
+runner say how many it is relying on.
 """
 
 import json
@@ -147,6 +153,8 @@ class SentimentCache:
         model_id: Optional[str] = None,
         reasoning: Optional[str] = None,
         prompt: Optional[str] = None,
+        source_sha256: Optional[str] = None,
+        allow_unhashed: bool = True,
     ) -> bool:
         """Whether a record has the requested provenance.
 
@@ -155,8 +163,13 @@ class SentimentCache:
         pass all three values and therefore cannot reuse a stale answer.
         """
         expected = {"model_id": model_id, "reasoning": reasoning, "prompt": prompt}
-        return all(value is None or record.get(field) == value
-                   for field, value in expected.items())
+        if not all(value is None or record.get(field) == value
+                   for field, value in expected.items()):
+            return False
+        if source_sha256 is None:
+            return True
+        recorded = record.get("source_sha256")
+        return recorded == source_sha256 if recorded else allow_unhashed
 
     def get(
         self,
@@ -166,44 +179,53 @@ class SentimentCache:
         model_id: Optional[str] = None,
         reasoning: Optional[str] = None,
         prompt: Optional[str] = None,
+        source_sha256: Optional[str] = None,
+        allow_unhashed: bool = True,
     ) -> Optional[Dict[str, Any]]:
         with self._lock:
             record = self._entries.get(str(item_id), {}).get(model_key)
             if not record or not self._matches(
-                record, model_id=model_id, reasoning=reasoning, prompt=prompt
+                record, model_id=model_id, reasoning=reasoning, prompt=prompt,
+                source_sha256=source_sha256, allow_unhashed=allow_unhashed,
             ):
                 return None
             return dict(record["result"])
 
-    def has(
-        self,
-        item_id: Any,
-        model_key: str,
-        *,
-        model_id: Optional[str] = None,
-        reasoning: Optional[str] = None,
-        prompt: Optional[str] = None,
-    ) -> bool:
-        return self.get(
-            item_id, model_key, model_id=model_id, reasoning=reasoning, prompt=prompt
-        ) is not None
+    def has(self, item_id: Any, model_key: str, **match: Any) -> bool:
+        return self.get(item_id, model_key, **match) is not None
 
     def results_for(
         self,
         item_id: Any,
         *,
         expected: Optional[Dict[str, Dict[str, str]]] = None,
+        source_sha256: Optional[str] = None,
+        allow_unhashed: bool = True,
     ) -> Dict[str, Dict[str, Any]]:
-        """Cached model results for one item, optionally filtered by provenance."""
+        """Cached model results for one item, optionally filtered by provenance
+        and by the hash of the article text they were made from."""
         results: Dict[str, Dict[str, Any]] = {}
         with self._lock:
             for model_key, record in self._entries.get(str(item_id), {}).items():
                 provenance = (expected or {}).get(model_key, {})
                 if expected is not None and model_key not in expected:
                     continue
-                if self._matches(record, **provenance):
+                if self._matches(record, **provenance, source_sha256=source_sha256,
+                                 allow_unhashed=allow_unhashed):
                     results[model_key] = dict(record["result"])
         return results
+
+    def count_unhashed(self, expected: Dict[str, Dict[str, str]]) -> int:
+        """Reusable records with no article hash: made before hashes were kept,
+        so nothing shows whether the text they read is the text on the item."""
+        with self._lock:
+            return sum(
+                1
+                for records in self._entries.values()
+                for model_key, record in records.items()
+                if model_key in expected and not record.get("source_sha256")
+                and self._matches(record, **expected[model_key])
+            )
 
     def count_matching(self, expected: Dict[str, Dict[str, str]]) -> int:
         """Count loaded records reusable under the current run configuration."""
@@ -239,6 +261,7 @@ class SentimentCache:
         model_id: str = "",
         reasoning: str = "",
         prompt: str = "",
+        source_sha256: str = "",
     ) -> None:
         """Append one result and make it immediately visible to :meth:`get`.
 
@@ -256,6 +279,7 @@ class SentimentCache:
             "model_id": model_id,
             "reasoning": reasoning,
             "prompt": prompt,
+            "source_sha256": source_sha256,
             "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "result": result,
         }

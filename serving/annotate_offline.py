@@ -51,7 +51,6 @@ import time
 import argparse
 import logging
 import threading
-import concurrent.futures
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -60,6 +59,7 @@ from common.llm_provider import LLMConfig, build_llm_client, get_model_option
 from common.checkpoint import sha256_text
 from common.instrument import record_identity
 from common.log_redaction import configure_logging
+from common.outcomes import pool_until_quota
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "AI_sentiment_analysis"))
 from sentiment_core import (  # noqa: E402
@@ -299,13 +299,12 @@ def main() -> int:
                 )
 
     with output.open("a", encoding="utf-8") as handle:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as pool:
-            futures = [pool.submit(annotate, article) for article in pending]
-            for future in concurrent.futures.as_completed(futures):
-                # analyze_with_model swallows transient errors into a result;
-                # anything reaching here is a bug or a quota stop, and must be
-                # visible rather than silently reducing the corpus.
-                future.result()
+        # analyze_with_model swallows transient errors into a result; anything
+        # escaping it is a bug, a quota stop or a rerouted model. The queued
+        # articles are cancelled rather than burned against a dead backend;
+        # the rows already written stay for the resume.
+        for _ in pool_until_quota(annotate, pending, workers=args.concurrency, stop_on_error=True):
+            pass
 
     total_min = (time.monotonic() - started) / 60
     logger.info("finished: %d written, %d failed, %.1f min total (%.1f articles/hour)",

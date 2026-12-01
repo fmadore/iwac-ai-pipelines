@@ -304,21 +304,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     results: Dict[str, Dict[str, Any]] = {}
     pending = []
     for row, entries in work:
-        key = fingerprint({"text": sha256_text(row.get("bibo:content") or ""),
-                           "entries": [e.__dict__ for e in entries]})
+        # The key is the exact request: article text, title, country and every
+        # candidate's description and aliases. A decision made on other
+        # evidence — a record re-described since — is not reused.
+        request = user_prompt(row, country, entries, cards)
+        key = fingerprint({"request": sha256_text(request)})
         record = done.get(row["o:id"])
         if not entries:
             results[row["o:id"]] = {"o:id": row["o:id"], "fingerprint": key, "outcomes": []}
         elif record and record["fingerprint"] == key:
             results[row["o:id"]] = record
         else:
-            pending.append((row, entries, key))
+            pending.append((row, entries, key, request))
 
     console.print(f"Checker: {summary_from_option(option)} · country {country or 'none'} · "
                   f"{len(work)} articles, {len(pending)} to check, {len(work) - len(pending)} already decided")
 
-    def check(row, entries, key):
-        decisions = llm.generate_structured(prompt, user_prompt(row, country, entries, cards), ArticleDecisions)
+    def check(row, entries, key, request):
+        decisions = llm.generate_structured(prompt, request, ArticleDecisions)
         record = {"o:id": row["o:id"], "fingerprint": key,
                   "outcomes": apply_decisions(entries, decisions.decisions)}
         with lock:

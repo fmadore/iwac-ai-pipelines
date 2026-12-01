@@ -100,6 +100,23 @@ def name_index(client: OmekaClient) -> Dict[str, List[int]]:
     return index
 
 
+#: Index entry for a record this run would create but has not (a dry run).
+PLANNED = 0
+
+
+def reserve_names(index: Dict[str, List[int]], payload: Dict[str, Any], record_id: int) -> None:
+    """Add every name a new record carries — title and alternatives — to *index*.
+
+    The startup index reads both, so the in-run index must too: otherwise a
+    later row titled with an earlier row's alias is created alongside it.
+    """
+    names = [v.get("@value", "") for term in ("dcterms:title", "dcterms:alternative")
+             for v in payload.get(term, [])]
+    for name in names:
+        if name.strip():
+            index.setdefault(normalize_name(name), []).append(record_id)
+
+
 def is_model_text(row: Dict[str, str]) -> bool:
     """True when the description is exactly the reviewer's draft: a curator's
     rewrite of ``description_fr`` is written without the model annotation."""
@@ -122,6 +139,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     alternatives = decision_log.keep_unrefused("plan_alternatives", alternatives, decisions, console)
     if not creates and not alternatives:
         console.print("Nothing approved to write.")
+        decision_log.record_refusals([args.run / "plan_create.csv", args.run / "plan_alternatives.csv"],
+                                     f"output/{args.run.name}", console, dry_run=args.dry_run)
         return 0
     usable = []
     for row in creates:
@@ -174,7 +193,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             progress.advance(task)
             title = row["title"].strip()
             clash = sorted(set(index.get(normalize_name(title), [])))
+            if clash == [PLANNED]:
+                results.append({"action": "create", "title": title,
+                                "status": "exists: planned earlier in this run"})
+                continue
             if clash:
+                clash = [c for c in clash if c != PLANNED]
                 results.append({"action": "create", "title": title, "status": f"exists: {clash[:3]}"})
                 continue
             stamp = is_model_text(row)
@@ -182,6 +206,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                                          description_annotation=description_annotation if stamp else None,
                                          link_annotation=link_annotation, link_value=link_value)
             if guard.dry_run:
+                reserve_names(index, payload, PLANNED)
                 results.append({"action": "create", "title": title, "status": "would_create",
                                 "values": value_count(payload)})
                 continue
@@ -203,7 +228,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             journal.mark(key, str(new_id))
             created_writer.writerow({"title": title, "kind": row["kind"], "o:id": new_id})
             created_log.flush()
-            index.setdefault(normalize_name(title), []).append(new_id)
+            reserve_names(index, payload, new_id)
             after = client.get_item(new_id) or {}
             ok = after.get("o:title") == title and value_count(after) == value_count(payload)
             results.append({"action": "create", "title": title, "o:id": new_id,

@@ -9,6 +9,42 @@ the changelog tells stories.
 
 ## Unreleased
 
+### 2026-12-01 — Audit fixes: backfills, resumes and refusals
+
+A whole-repository audit found ten places where a resume or a partial run
+could produce plausible but wrong output. All are fixed, each with a test:
+
+- **Sentiment backfill** (`AI_sentiment_analysis/01`): a member already on the
+  freshly fetched item is no longer rewritten from cache, so a curator's
+  correction survives a gap-filling run. `--rewrite` and `--force-reanalyze`
+  still overwrite.
+- **Audio splits** (`AI_audio_summary/segments.py`): a split is committed by
+  `split.json` (source hash, segment length, files and sizes) after its last
+  segment. Segments without a matching manifest, such as the one file left by
+  a killed split, are discarded and re-split instead of transcribed as the
+  whole recording.
+- **YouTube language links** (`AI_youtube_transcription/04`): each original is
+  synced to the backup file before its PATCH, not dumped after the loop.
+- **Citations** (`AI_publication_extraction/04`): a blocks JSON is read only
+  if the OCR text's manifest commits it; `--legacy-ocr` admits reviewed older
+  output.
+- **Sentiment provenance**: cache records carry `source_sha256`, kept by
+  `04_import_offline_run.py` and checked on reuse, so revised OCR is
+  re-annotated. Older records without a hash are counted at start-up;
+  `--reject-unhashed-cache` refuses them. Pilot resumes (`02`) also check the
+  panel (model ids, effective reasoning) and the article hash, and reuse a
+  repeat only if it holds exactly the selected members.
+- **Authority curation**: `07_create` indexes a new record's aliases as well as
+  its title during the run (a dry run reserves them too), and `03_apply`,
+  `04_merge` and `07_create` record curator refusals even when a plan
+  approves nothing.
+- **NER context check** (`AI_NER/02b`): the journal key is the hash of the
+  exact request, candidate descriptions and aliases included. Journals written
+  before this re-check every article once.
+- **Offline annotation** (`serving/annotate_offline.py`): an error escaping a
+  call now cancels the queued articles (`pool_until_quota(stop_on_error=True)`)
+  instead of running the whole cluster job against a dead backend.
+
 ### 2026-11-26 — Beninese press: NER written
 
 - `AI_NER/01` on Bénin with Claude Haiku 5.5: 2,003 articles from 32 item

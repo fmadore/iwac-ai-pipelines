@@ -344,6 +344,26 @@ def _preview_table(citations: List[Citation], limit: int = 10) -> Table:
     return table
 
 
+def ocr_problem(blocks_path: Path) -> Optional[str]:
+    """Why *blocks_path* is not the committed output of step 02, or ``None``.
+
+    Step 02 commits its text with the blocks JSON as a companion. A JSON whose
+    text manifest was invalidated (an OCR re-run that failed or is in
+    progress) or names another JSON is stale, and citations drawn from it
+    would reach ``bibo:cites`` as if they came from the current OCR.
+    """
+    from common.artifacts import read_artifact
+    from common.checkpoint import CheckpointMismatch, sha256_file
+
+    try:
+        manifest = read_artifact(blocks_path.with_suffix(".txt"))
+    except CheckpointMismatch as exc:
+        return str(exc)
+    if manifest.get("companions", {}).get(blocks_path.name) != sha256_file(blocks_path):
+        return f"{blocks_path.name} is not the blocks file the OCR manifest committed"
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Extract cited works from publication apparatus into bibo:cites.",
@@ -364,6 +384,11 @@ def main() -> int:
     parser.add_argument(
         "--re-extract", action="store_true",
         help="Call the model again even where a citation JSON already exists.",
+    )
+    parser.add_argument(
+        "--legacy-ocr", action="store_true",
+        help="Accept blocks JSON with no valid OCR manifest (reviewed output from before "
+             "manifests existed). Without it such items are skipped.",
     )
     add_write_guard_args(parser, default_backup_dir=OUTPUT_DIR)
     args = parser.parse_args()
@@ -439,6 +464,15 @@ def main() -> int:
         console.print()
         console.rule(f"[bold]📄 item {item_id}[/]")
 
+        problem = ocr_problem(path)
+        if problem and not args.legacy_ocr:
+            console.print(f"  [red]✗[/] OCR not verified — skipped ({problem}). Re-run 02, "
+                          "or pass --legacy-ocr for reviewed legacy output.")
+            incomplete.append(item_id)
+            continue
+        if problem:
+            console.print(f"  [yellow]⚠[/] Legacy OCR accepted by --legacy-ocr ({problem})")
+
         # Extraction is not deterministic — the same apparatus yielded 95 works
         # on one run and 88 on the next — so a stored result is reused rather
         # than regenerated. Otherwise the set an operator reviewed is not the
@@ -498,7 +532,7 @@ def main() -> int:
     console.print(key_value_table([
         ("Documents", len(results)),
         ("Cited works", total),
-        ("Incomplete (chunk failed)", len(incomplete)),
+        ("Incomplete (failed chunk or unverified OCR)", len(incomplete)),
     ], title="Extraction", value_style="cyan"))
 
     if stopped is not None:

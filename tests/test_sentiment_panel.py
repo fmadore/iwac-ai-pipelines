@@ -988,4 +988,90 @@ def test_rewrite_never_requests_a_model():
     }
     runner.source_items = lambda: iter([item])
 
-    assert [pending for _, _, pending in runner.jobs()] == [[]]
+    assert [pending for *_, pending in runner.jobs()] == [[]]
+
+
+def test_backfill_never_replaces_a_published_member(property_ids, good_result):
+    """A gap-filling run writes the missing member only.
+
+    Gemma's values are on the item (a curator corrected polarité by hand);
+    the cache holds Gemma's original answer and DeepSeek's. Without
+    ``overwrite`` the correction must survive the PATCH.
+    """
+    deepseek = PANEL["deepseek_v4_flash_0731"]
+    gemma = PANEL["gemma_4_31b_it"]
+    existing = sentiment_run.build_property_values(gemma, good_result, property_ids)
+    corrected = gemma.term("polarite")
+    existing[corrected] = [{**existing[corrected][0], "value_resource_id": 1}]
+    item = {"o:id": 5, "dcterms:title": [{"@value": "T"}], **existing}
+    patched = {}
+
+    class FakeClient:
+        base_url = BASE_URL
+
+        def get_item(self, item_id):
+            return dict(item)
+
+        def update_item(self, item_id, data):
+            patched.update(data)
+            return True
+
+    results = {gemma.key: good_result, deepseek.key: good_result}
+    assert sentiment_run.update_item_sentiment(
+        FakeClient(), 5, results, property_ids,
+    ) == "updated"
+    assert patched[corrected][0]["value_resource_id"] == 1
+    assert deepseek.probe_term in patched
+
+    patched.clear()
+    sentiment_run.update_item_sentiment(
+        FakeClient(), 5, results, property_ids, overwrite=True,
+    )
+    assert patched[corrected][0]["value_resource_id"] != 1
+
+
+def test_a_cached_answer_belongs_to_the_text_it_read(tmp_path, good_result):
+    """Revised OCR for the same item must not be served the old answer."""
+    path = tmp_path / "c.jsonl"
+    with SentimentCache(path=path) as cache:
+        cache.put(1, "gemma_4_31b_it", good_result, source_sha256="old")
+        cache.put(2, "gemma_4_31b_it", good_result)  # recorded before hashes
+        assert cache.has(1, "gemma_4_31b_it", source_sha256="old")
+        assert not cache.has(1, "gemma_4_31b_it", source_sha256="new")
+        assert cache.results_for(1, source_sha256="new") == {}
+        assert cache.has(2, "gemma_4_31b_it", source_sha256="new")
+        assert not cache.has(2, "gemma_4_31b_it", source_sha256="new", allow_unhashed=False)
+        assert cache.count_unhashed({"gemma_4_31b_it": {}}) == 1
+
+
+def test_offline_import_keeps_the_article_hash(tmp_path, good_result):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "import_offline", Path(__file__).resolve().parent.parent
+        / "AI_sentiment_analysis" / "04_import_offline_run.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    assert module.same_text({"source_sha256": "abc"}) == {
+        "source_sha256": "abc", "allow_unhashed": False}
+    assert module.same_text({}) == {}
+
+
+def test_pilot_resume_is_bound_to_its_panel_and_text(tmp_path):
+    """A repeat from Gemma must not be reported under a GPT manifest."""
+    logger = logging.getLogger("test")
+    gemma = {"gemma_4_31b_it": {"model_id": "g", "reasoning": "r"}}
+    gpt = {"gpt_x": {"model_id": "o", "reasoning": "r"}}
+    path = tmp_path / "p.partial.jsonl"
+    path.write_text("\n".join([
+        json.dumps({"prompt": "abc", "panel": gemma, "source_sha256": "h1",
+                    "item_id": "1", "run": 0, "result": {"gemma_4_31b_it": {}}}),
+        json.dumps({"prompt": "abc", "panel": gemma, "source_sha256": "old",
+                    "item_id": "2", "run": 0, "result": {"gemma_4_31b_it": {}}}),
+    ]), encoding="utf-8")
+    sources = {"1": "h1", "2": "h2"}
+
+    assert pilot.load_partial(path, "abc", logger, panel=gpt, sources=sources) == {}
+    done = pilot.load_partial(path, "abc", logger, panel=gemma, sources=sources)
+    assert list(done) == ["1"], "reused a repeat made from other text"

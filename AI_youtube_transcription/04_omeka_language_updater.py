@@ -39,7 +39,7 @@ import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, MutableMapping, Optional, Sequence
+from typing import Dict, List, Optional, Sequence
 
 from rich.console import Console
 from rich.panel import Panel
@@ -60,6 +60,7 @@ from common.iwac_config import (
 from common.log_redaction import configure_logging
 from common.omeka_client import OmekaClient
 from common.omeka_link_updater import ResourceLinkSpec, update_item_resource_links
+from common.omeka_text_updater import open_backup
 from common.write_guard import WriteGuard, add_write_guard_args
 
 from youtube_source import DetectedLanguage, parse_detected_languages
@@ -218,13 +219,17 @@ def apply_updates(
 ) -> Counter:
     """Append the resolved language links, one PATCH per changed item."""
     stats: Counter = Counter(total=len(items))
-    pre_write: List[MutableMapping[str, Any]] = []
+    backup_dir = guard.backup_dir if guard.backup_enabled else None
 
     console.print()
     console.rule("[bold blue]Updating dcterms:language")
     console.print()
 
-    with standard_progress(console) as progress:
+    # Each original is synced to disk before its PATCH: a run killed midway
+    # still leaves the backup for every item it changed.
+    with open_backup(backup_dir, label="youtube_languages", dry_run=guard.dry_run) as backup,             standard_progress(console) as progress:
+        if backup is not None:
+            console.print(f"[dim]Pre-write payloads go to {backup.path}[/]")
         task = progress.add_task(
             "[cyan]Checking items...[/]" if guard.dry_run else "[cyan]Updating items...[/]",
             total=len(items),
@@ -243,7 +248,7 @@ def apply_updates(
                     property_label="Language",
                 )],
                 dry_run=guard.dry_run,
-                on_pre_write=pre_write.append,
+                on_pre_write=backup,
             )
             stats[result.status] += 1
             stats["links_added"] += result.total_added
@@ -253,9 +258,6 @@ def apply_updates(
                 console.print(f"  [yellow]⚠[/] Item {item.item_id} not found — skipped")
             progress.update(task, advance=1)
 
-    backup_path = guard.dump_backup(pre_write, label="youtube_languages")
-    if backup_path is not None:
-        console.print(f"[dim]Pre-write payloads saved to {backup_path}[/]")
     return stats
 
 

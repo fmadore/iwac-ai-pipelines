@@ -666,3 +666,42 @@ def test_a_single_file_recording_is_not_read_as_a_part(tmp_path):
     groups = groups_for(tmp_path)
     assert set(groups) == {"iwac-video-0000003", "iwac-video-0000007", "iwac-video-0000023"}
     assert [segment for _, segment in groups["iwac-video-0000023"]] == [12]
+
+
+def _fake_split(source, output_dir, minutes):
+    output_dir.mkdir(parents=True, exist_ok=True)
+    parts = []
+    for i in (1, 2, 3):
+        part = output_dir / f"segment_{i:02d}{source.suffix}"
+        part.write_bytes(b"x" * i)
+        parts.append(part)
+    return parts
+
+
+def test_an_interrupted_split_is_rebuilt_not_reused(tmp_path):
+    """One segment left by a killed split must not pass as the recording."""
+    import segments
+
+    source = tmp_path / "talk.mp3"
+    source.write_bytes(b"audio")
+    root = tmp_path / "temp"
+    leftover = root / "talk" / "segment_01.mp3"
+    leftover.parent.mkdir(parents=True)
+    leftover.write_bytes(b"x")
+
+    with patch.object(segments, "split_audio", side_effect=_fake_split) as split:
+        parts = segments.split_audio_file(source, root, 20)
+    assert split.called and len(parts) == 3
+    assert (root / "talk" / segments.SPLIT_MANIFEST).exists()
+
+    with patch.object(segments, "split_audio", side_effect=_fake_split) as split:
+        assert segments.split_audio_file(source, root, 20) == parts
+    assert not split.called
+
+    # A changed source, or a different segment length, invalidates it.
+    with patch.object(segments, "split_audio", side_effect=_fake_split) as split:
+        segments.split_audio_file(source, root, 10)
+    assert split.called
+
+    segments.cleanup_temp_segments(source, parts)
+    assert not (root / "talk").exists()

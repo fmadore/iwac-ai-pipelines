@@ -112,6 +112,7 @@ from common.omeka_client import OmekaClient
 from common.llm_provider import build_llm_client, get_model_option, LLMConfig, BaseLLMClient
 from common.console_utils import standard_progress
 from common.iwac_config import resolve_property_ids
+from common.checkpoint import sha256_text
 from common.log_redaction import configure_logging
 from common.omeka_text_updater import BackupSink, open_backup
 from common.write_guard import WriteGuard
@@ -379,11 +380,17 @@ def update_item_sentiment(
     *,
     dry_run: bool = False,
     backup: Optional[BackupSink] = None,
+    overwrite: bool = False,
 ) -> str:
     """Write every model's answer for one item in a single PATCH.
 
     *backup* receives the item exactly as fetched, before the PATCH — the
     only route back after a corpus pass.
+
+    Unless *overwrite* is set (``--rewrite`` / ``--force-reanalyze``), a
+    member whose values are already on the freshly fetched item is left
+    alone: a backfill only fills gaps, so a curator's correction to a
+    published value is never replaced by the cached answer it corrected.
 
     The item is re-fetched and sent back whole. Omeka treats an item's
     properties as one block, so anything missing from the payload is deleted —
@@ -402,6 +409,8 @@ def update_item_sentiment(
     for model_key, result in results.items():
         member = PANEL.get(model_key)
         if member is None or not is_valid_result(result):
+            continue
+        if not overwrite and item_data.get(member.probe_term):
             continue
         for term, values in build_property_values(
             member, result, property_ids
@@ -542,6 +551,10 @@ class SentimentRunner:
     _stats_lock: threading.Lock = dataclass_field(default_factory=threading.Lock)
     _thread_local: threading.local = dataclass_field(default_factory=threading.local)
 
+    @property
+    def allow_unhashed(self) -> bool:
+        return not getattr(self.args, "reject_unhashed_cache", False)
+
     def bump(self, key: str, by: int = 1) -> None:
         with self._stats_lock:
             self.stats[key] = self.stats.get(key, 0) + by
@@ -564,7 +577,7 @@ class SentimentRunner:
         for params in self.sources:
             yield from iter_items(self.listing_client, params)
 
-    def jobs(self) -> Iterator[Tuple[Any, str, List[str]]]:
+    def jobs(self) -> Iterator[Tuple[Any, str, str, List[str]]]:
         """Yield eligible item text and the panel members it still needs."""
         produced = 0
         for item in self.source_items():
@@ -591,6 +604,7 @@ class SentimentRunner:
             if not content.strip():
                 self.bump("no_content")
                 continue
+            source = sha256_text(content)
 
             written = (
                 []
@@ -618,14 +632,16 @@ class SentimentRunner:
                         item_id,
                         key,
                         **self.expected_provenance[key],
+                        source_sha256=source,
+                        allow_unhashed=self.allow_unhashed,
                     )
                 ]
-            yield item_id, content, pending
+            yield item_id, content, source, pending
             produced += 1
 
-    def annotate(self, job: Tuple[Any, str, List[str]]) -> None:
+    def annotate(self, job: Tuple[Any, str, str, List[str]]) -> None:
         """Analyze and optionally write one eligible Omeka item."""
-        item_id, content, pending = job
+        item_id, content, source, pending = job
         if self.stop.is_set():
             return
 
@@ -652,6 +668,7 @@ class SentimentRunner:
                         model_id=self.model_ids[key],
                         reasoning=PANEL_REASONING_EFFECTIVE[key],
                         prompt=self.prompt_id,
+                        source_sha256=source,
                     )
                 else:
                     self.bump("model_errors")
@@ -673,7 +690,8 @@ class SentimentRunner:
         results = {
             key: result
             for key, result in self.cache.results_for(
-                item_id, expected=self.expected_provenance
+                item_id, expected=self.expected_provenance,
+                source_sha256=source, allow_unhashed=self.allow_unhashed,
             ).items()
             if key in self.labels
         }
@@ -686,6 +704,7 @@ class SentimentRunner:
             self.property_ids,
             dry_run=self.args.dry_run,
             backup=getattr(self, "backup", None),
+            overwrite=bool(self.args.rewrite or self.args.force_reanalyze),
         )
         self.bump(status)
         if status == "failed":
@@ -842,6 +861,12 @@ def build_argument_parser() -> argparse.ArgumentParser:
              "For a member annotated offline on your own GPU (see "
              "04_import_offline_run.py) — items with no cached answer are left "
              "alone rather than requested",
+    )
+    behaviour.add_argument(
+        "--reject-unhashed-cache", action="store_true",
+        help="Do not reuse cached answers that carry no article hash (recorded "
+             "before 2026-12), so nothing shows they were made from the text now "
+             "on the item. They are re-requested, or left alone under --from-cache",
     )
     behaviour.add_argument("--yes", action="store_true", help="Skip the confirmation prompt")
     behaviour.add_argument(
@@ -1050,6 +1075,13 @@ def load_run_cache(
             f"[bold]{report.items:,}[/] items; [bold]{matching:,}[/] match this "
             "run's model, reasoning, and prompt and can be reused"
         )
+        unhashed = cache.count_unhashed(expected_provenance)
+        if unhashed:
+            console.print(
+                f"[yellow]![/] {unhashed:,} of those carry no article hash, so a "
+                "revised text would not be noticed. Pass --reject-unhashed-cache "
+                "to re-request them instead of reusing them"
+            )
     if report.skipped_malformed:
         console.print(
             f"[yellow]![/] {report.skipped_malformed} unreadable cache line(s) "

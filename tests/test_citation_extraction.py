@@ -256,3 +256,23 @@ def test_a_failed_chunk_is_counted_not_hidden():
 
     assert failed == len(step04.apparatus_chunks(doc)) - 1
     assert len(citations) == 1
+
+
+def test_citations_need_the_committed_ocr(tmp_path):
+    """A blocks JSON left behind by an invalidated OCR run is not an input."""
+    from common.artifacts import commit_artifact, invalidate_artifact
+
+    text, blocks = tmp_path / "7.txt", tmp_path / "7.json"
+    text.write_text("ocr", encoding="utf-8")
+    blocks.write_text("{}", encoding="utf-8")
+    assert step04.ocr_problem(blocks)  # no manifest at all
+
+    commit_artifact(text, context={"pipeline": "publication-ocr-v2"},
+                    source_sha256="abc", companions=[blocks])
+    assert step04.ocr_problem(blocks) is None
+
+    blocks.write_text('{"pages": []}', encoding="utf-8")
+    assert step04.ocr_problem(blocks)  # JSON is not the one committed
+
+    invalidate_artifact(text)
+    assert step04.ocr_problem(blocks)

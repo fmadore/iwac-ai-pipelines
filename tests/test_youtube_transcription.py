@@ -761,3 +761,23 @@ def test_items_with_nothing_linkable_are_skipped_not_patched(tmp_path, monkeypat
     monkeypatch.setattr(languages, "update_item_resource_links", explode)
     stats = languages.apply_updates(object(), [item], guard=languages.WriteGuard(dry_run=True))
     assert stats["skipped"] == 1
+
+
+def test_each_original_is_on_disk_before_its_patch(tmp_path, monkeypatch):
+    """A run killed after the first PATCH must still hold that item's backup."""
+    import json
+
+    (item,) = languages.read_report(write_report(tmp_path), shares=("dominant",))
+    languages.attach_authority_items([item], {"Mooré": 8384})
+    backups = tmp_path / "backups"
+
+    def fake_update(client, item_id, links, *, dry_run, on_pre_write):
+        on_pre_write({"o:id": item_id})
+        (written,) = backups.glob("_pre_write_youtube_languages_*.jsonl")
+        assert json.loads(written.read_text(encoding="utf-8")) == {"o:id": item_id}
+        raise KeyboardInterrupt  # killed right after the PATCH
+
+    monkeypatch.setattr(languages, "update_item_resource_links", fake_update)
+    with pytest.raises(KeyboardInterrupt):
+        languages.apply_updates(object(), [item], guard=languages.WriteGuard(backup_dir=backups))
+    assert len(list(backups.glob("*.jsonl"))) == 1

@@ -682,3 +682,31 @@ def test_tracks_split_topics_from_bylines():
     assert (collect.track_links(signed_only, "topics"), collect.track_links(signed_only, "bylines")) == (0, 12)
     assert (collect.track_links(mixed, "topics"), collect.track_links(mixed, "bylines")) == (2, 0)
     assert collect.track_links(mixed, "all") == 14
+
+
+def test_an_alias_created_in_this_run_blocks_a_later_record_of_that_name():
+    """Startup reads titles and aliases; the in-run index must read both too."""
+    create = _load("07_create.py")
+    index = {}
+    payload = {"dcterms:title": [{"@value": "Example"}],
+               "dcterms:alternative": [{"@value": "EX"}]}
+    create.reserve_names(index, payload, 42)
+    assert index[create.normalize_name("EX")] == [42]
+    assert index[create.normalize_name("Example")] == [42]
+
+
+def test_a_plan_of_refusals_only_is_still_recorded(tmp_path, monkeypatch):
+    """`approve=no` with nothing approved used to return before recording."""
+    merge = _load("04_merge.py")
+    registry = tmp_path / "decisions.csv"
+    monkeypatch.setattr(merge.decision_log, "REGISTRY", registry)
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "plan_merges.csv").write_text(
+        "approve,status,survivor_id,loser_id,survivor_title,loser_title\n"
+        "no,ready,1,2,Alpha,Alfa\n", encoding="utf-8-sig")
+
+    assert merge.main(["--run", str(run), "--dry-run"]) == 0
+    assert not registry.exists(), "a dry run must stay read-only"
+    assert merge.main(["--run", str(run), "--yes"]) == 0
+    assert "Alfa" in registry.read_text(encoding="utf-8")

@@ -100,6 +100,10 @@ Three things it does deliberately:
   apparatus gave 95 works on one run and 88 on the next — so `output/citations_<id>.json`
   is reused on later runs. What you review is what gets written. Pass
   `--re-extract` to redo it.
+- **Only committed OCR is read.** A blocks JSON is used only when the OCR
+  text's manifest from step 02 lists it with a matching hash; an item whose
+  OCR was invalidated or re-run is skipped and the run exits non-zero. Pass
+  `--legacy-ocr` for reviewed output from before manifests existed.
 
 It does **not** stamp a model annotation. There is no `iwac:citationModel`
 property in the vocabulary, and naming the wrong model would be worse than

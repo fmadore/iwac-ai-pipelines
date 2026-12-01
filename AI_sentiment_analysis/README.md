@@ -189,6 +189,7 @@ second is the whole article class, the usual target.
 | `--force-reanalyze` | Ignore the cache **and** the already-annotated guard |
 | `--rewrite` | Re-PATCH items that already carry values, from cached answers only; no model is called |
 | `--from-cache` | Write cached answers only and build no client, for a member annotated offline |
+| `--reject-unhashed-cache` | Do not reuse cached answers recorded without an article hash (before 2026-12); they are re-requested, or skipped under `--from-cache` |
 | `--yes` | Skip the confirmation prompt |
 | `--backup-dir` | Where each item's pre-write JSON is appended before its PATCH (default `backups/`); the only route back from a corpus pass |
 | `--no-backup` | Do not dump pre-write payloads. Not recommended |

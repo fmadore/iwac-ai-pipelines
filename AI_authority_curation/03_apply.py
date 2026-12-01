@@ -166,6 +166,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     identifiers = decision_log.keep_unrefused("plan_identifiers", identifiers, decision_log.load(), console)
     if not descriptions and not roles and not identifiers:
         console.print("Nothing approved to write.")
+        if "identifiers" in wanted:
+            decision_log.record_refusals([run_dir / "plan_identifiers.csv"], f"output/{run_dir.name}",
+                                         console, dry_run=args.dry_run)
         return 0
 
     client = OmekaClient.from_env()
