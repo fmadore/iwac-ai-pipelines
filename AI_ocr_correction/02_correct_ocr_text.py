@@ -9,9 +9,11 @@ Any model of ``TEXT_FULL_MODELS`` via --model, among them:
 - deepseek-v4-flash-0731 (default): DeepSeek official Flash release via OpenRouter
 - gemini-3.8-flash: Gemini Flash, version-pinned
 - gemini-4-hydrogen: Gemini 4 fast tier
+- gemini-4-neon: Gemini 4 between Hydrogen and Carbon
 - gemini-4-carbon: Gemini 4 strongest model, for the hardest pages
 - gpt-6-luna: OpenAI GPT-6 Luna - cost-optimized tier
-- gpt-6.1-sol: OpenAI GPT-6.1 Sol - large tier
+- gpt-6.2-sol: OpenAI GPT-6.2 Sol - large tier
+- gpt-6.2-astra: OpenAI GPT-6.2 Astra - most capable tier
 - mistral-large-4: Mistral Large 4
 """
 

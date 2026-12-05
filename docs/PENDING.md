@@ -4,17 +4,18 @@ What is known to be unfinished, and what closes each item. Remove an entry when
 it is done and record what happened in [CHANGELOG.md](../CHANGELOG.md); add one
 whenever a change stops short of where it should end.
 
-Last reviewed 2026-11-18.
+Last reviewed 2026-12-05.
 
 ## Models from Kalamu: compare, then promote
 
-Gemini 4 Argon, GPT-6.1 Sol and Terra, GPT-6 Astra,
-Mistral Large 4, GLM 5.3 and 5.3 Flash and DeepSeek V4.1 Flash (all three on
-Mistral), and Claude Opus 5.5 and Fable 5.2 are registered, called live
-(2026-11-14) and have authority items, but sit only in `TEXT_FULL_MODELS`.
-Gemini 4 Hydrogen and Carbon also sit in `DOCUMENT_MODELS` and the audio,
-video and issue-extraction menus. GPT-6
-Sol is superseded by 6.1 Sol and needs no item. Closes when each has been
+GPT-6.1 Terra, Mistral Large 4, GLM 5.3 and 5.3 Flash and DeepSeek V4.1 Flash
+(all three on Mistral), and Claude Opus 5.5 and Fable 5.2 are registered,
+called live (2026-11-14) and have authority items, but sit only in
+`TEXT_FULL_MODELS`. Gemini 4 Hydrogen and Carbon also sit in
+`DOCUMENT_MODELS` and the audio, video and issue-extraction menus. GPT-6 Sol
+is superseded by 6.1 Sol and needs no item; GPT-6.1 Sol and GPT-6 Astra left
+the tier for GPT-6.2 on 2026-12-05 but keep theirs. Gemini 4 Argon was
+dropped on 2026-12-05. Closes when each has been
 compared on real material and placed
 ([issue #20](https://github.com/fmadore/iwac-ai-pipelines/issues/20)):
 
@@ -26,6 +27,35 @@ compared on real material and placed
 - **Voxtral Small Transcribe 3** is `02b`'s default and in preview; compare it
   with Gemini 3.5 Transcribe on the Hausa and French recordings before a bulk
   run.
+
+## Gemini 4 Neon and GPT-6.2: probe, then authority items
+
+Registered 2026-12-05 in `TEXT_FULL_MODELS` only. Their ids, ladders and
+prices come from launch coverage of the vendors' pages, which this session
+could not reach; nothing has called them from this repo. Closes when:
+
+1. **Probe each live.** Neon with the Gemini 4 checks of 2026-11-14 (MINIMAL a
+   400, XHIGH accepted, `model_version` naming `gemini-4-neon`, latency
+   against the 900 s deadline). GPT-6.2 Sol and Astra with one request per
+   effort level, `none` included to confirm the 400. Correct the registry
+   where the answer differs.
+2. **Create their authority items** (class 244, template 3, item set 267) and
+   add them to `AI_MODEL_ITEMS`, if Neon is to join `DOCUMENT_MODELS` and the
+   audio, video and issue menus, or either GPT-6.2 model a stamping tier.
+3. **Argon's item 217962** is in `RETIRED_AI_MODEL_ITEM_IDS`. Decide whether
+   the Omeka record should say so (Google answers the id with Carbon from
+   2026-12-15).
+
+GPT-6.2 has no `flex` tier, nor will later OpenAI models:
+`AI_summary/02 --service-tier flex` works only while it pins an earlier model.
+
+## Cache routing keys: confirm on a live run
+
+Since 2026-12-05 OpenAI and Mistral requests carry `prompt_cache_key`.
+Closes when a short NER or summary run on each shows cached input in
+`usage.summary()`, and the figure is noted in the changelog entry. If Mistral's
+hit rate is still nil, its caching may apply to the Conversations API only;
+drop the key from `MistralClient` then.
 
 ## Annotations that name Gemini 3.7 Flash but were written by 3.8
 
@@ -89,8 +119,6 @@ articles on 2026-10-23. Left:
   or README in the repository names them in a command; `LEGACY_CLI_MODEL_KEYS`
   is still accepted by `--model` in NER, summaries and both OCR-correction
   scripts. Drop it once no saved command outside the repository uses them.
-- **2026-11-30** — Gemini 4 Argon's introductory $2/$10 per 1M ends; $4/$20
-  from 2026-12-01. Update the registry description.
 - **2027-01-01** — Gemini 3.8 Flash goes from $0.75/$3.75 to $1.50/$7.50 per
   1M tokens. Re-estimate the cost of any bulk run that would cross that date,
   and update the registry description.
@@ -122,6 +150,10 @@ articles on 2026-10-23. Left:
   `response_json_schema` (full JSON Schema) beside `response_schema`, which is
   converted to Google's OpenAPI subset. Switching is only worth it once Gemma 4
   on the Gemini route has been checked against it.
+- **Message Batches for bulk passes.** Anthropic, OpenAI and Mistral bill
+  batch requests at half price. The Haiku sentiment pass (16,617 articles) and
+  bulk NER would qualify; the cost is a submit/poll/collect step in place of
+  the thread pool, and checkpoints keyed by request ID.
 - **Page processor retries.** A transient error on the inline request
   (429/500/503) is not retried inline: the page goes straight to a Files API
   upload, which does retry. Retrying inline first would save an upload per

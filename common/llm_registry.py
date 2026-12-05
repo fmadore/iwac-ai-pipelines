@@ -29,7 +29,7 @@ PROVIDER_SELFHOSTED = "selfhosted"
 #: Anthropic's Messages API, through the official ``anthropic`` SDK.
 PROVIDER_ANTHROPIC = "anthropic"
 
-OPENAI_SOL_MODEL = "gpt-6.1-sol"
+OPENAI_SOL_MODEL = "gpt-6.2-sol"
 OPENAI_TERRA_MODEL = "gpt-6.1-terra"
 OPENAI_LUNA_MODEL = "gpt-6-luna"
 DEFAULT_OPENAI_MODEL = OPENAI_LUNA_MODEL
@@ -43,9 +43,9 @@ DEFAULT_GEMINI_35_FLASH_LITE = "gemini-3.5-flash-lite"
 DEFAULT_GEMINI_31_FLASH_LITE = "gemini-3.1-flash-lite"
 DEFAULT_GEMINI_31_PRO = "gemini-3.1-pro-preview"
 DEFAULT_GEMINI_PRO = "gemini-pro-latest"
-DEFAULT_GEMINI_4_ARGON = "gemini-4-argon"
 GEMINI_4_HYDROGEN = "gemini-4-hydrogen"
 GEMINI_4_CARBON = "gemini-4-carbon"
+GEMINI_4_NEON = "gemini-4-neon"
 DEFAULT_GEMMA_4 = "gemma-4-31b-it"
 DEFAULT_MISTRAL_LARGE = "mistral-large-2512"
 DEFAULT_MINISTRAL_14B = "ministral-14b-2512"
@@ -54,7 +54,7 @@ ANTHROPIC_HAIKU_55_MODEL = "claude-haiku-5-5"
 ANTHROPIC_SONNET_55_MODEL = "claude-sonnet-5-5"
 ANTHROPIC_OPUS_55_MODEL = "claude-opus-5-5"
 ANTHROPIC_FABLE_52_MODEL = "claude-fable-5-2"
-OPENAI_ASTRA_MODEL = "gpt-6-astra"
+OPENAI_ASTRA_MODEL = "gpt-6.2-astra"
 MISTRAL_LARGE_4_MODEL = "mistral-large-4-0"
 MISTRAL_GLM_53_MODEL = "zai-glm-5-3"
 MISTRAL_GLM_53_FLASH_MODEL = "zai-glm-5-3-flash"
@@ -211,14 +211,34 @@ MODEL_REGISTRY: Dict[str, ModelOption] = {
         "ChatGPT (GPT-6 Sol)",
         "OpenAI Responses API — large tier ($2/$0.20/$10 per 1M; 2026-09-22 pricing)",
     ),
-    # GPT-6.1 Sol supersedes GPT-6 Sol at the same rate, and GPT-6.1 Terra is
-    # the new mid tier at half that. Efforts low … max (Terra also ``none``).
+    # GPT-6.2 Sol and Astra (released 2026-11-17) supersede GPT-6.1 Sol and
+    # GPT-6 Astra: they take the generic aliases and the full tier, and the
+    # older keys stay reachable. Efforts low … max, no ``none``; no flex tier
+    # on 6.2 or any later OpenAI model. Ids, ladders and rates from launch
+    # coverage of OpenAI's model pages, read 2026-12-05 and not yet confirmed
+    # by a call from this repo; Sol doubles its input and raises output to $15
+    # above 272K input tokens. No authority items yet, so both sit only in
+    # TEXT_FULL_MODELS (OCR correction, which writes no model annotation).
+    "gpt-6.2-sol": ModelOption(
+        "gpt-6.2-sol", PROVIDER_OPENAI, OPENAI_SOL_MODEL,
+        "ChatGPT (GPT-6.2 Sol)",
+        "OpenAI Responses API — large tier ($2/$0.10/$10 per 1M; 2026-11-17 pricing)",
+        supported_reasoning_efforts=("low", "medium", "high", "xhigh", "max"),
+    ),
+    "gpt-6.2-astra": ModelOption(
+        "gpt-6.2-astra", PROVIDER_OPENAI, OPENAI_ASTRA_MODEL,
+        "ChatGPT (GPT-6.2 Astra)",
+        "OpenAI Responses API — most capable tier ($8/$0.40/$40 per 1M; 2026-11-17 pricing)",
+        supported_reasoning_efforts=("low", "medium", "high", "xhigh", "max"),
+    ),
+    # GPT-6.1 Sol superseded GPT-6 Sol at the same rate, and GPT-6.1 Terra is
+    # the mid tier at half that. Efforts low … max (Terra also ``none``).
     # Rates and ladders from OpenAI's model pages as read by Kalamu
     # (``crates/catalog/catalog.json``, 2026-11-07); Kalamu's live run of
-    # 2026-11-03 answered cleanly on Terra. Not yet called from this repo, so
-    # both sit only in TEXT_FULL_MODELS (OCR correction) for now.
+    # 2026-11-03 answered cleanly on Terra. Sol gave the full tier to 6.2 Sol
+    # on 2026-12-05; Terra has no 6.2 successor and keeps its place.
     "gpt-6.1-sol": ModelOption(
-        "gpt-6.1-sol", PROVIDER_OPENAI, OPENAI_SOL_MODEL,
+        "gpt-6.1-sol", PROVIDER_OPENAI, "gpt-6.1-sol",
         "ChatGPT (GPT-6.1 Sol)",
         "OpenAI Responses API — large tier ($2/$0.10/$10 per 1M; 2026-11-07 pricing)",
         supported_reasoning_efforts=("low", "medium", "high", "xhigh", "max"),
@@ -229,10 +249,11 @@ MODEL_REGISTRY: Dict[str, ModelOption] = {
         "OpenAI Responses API — mid tier ($1/$0.05/$5 per 1M; 2026-11-07 pricing)",
         supported_reasoning_efforts=("none", "low", "medium", "high", "xhigh", "max"),
     ),
+    # Superseded by GPT-6.2 Astra on 2026-12-05; reachable by key.
     "gpt-6-astra": ModelOption(
-        "gpt-6-astra", PROVIDER_OPENAI, OPENAI_ASTRA_MODEL,
+        "gpt-6-astra", PROVIDER_OPENAI, "gpt-6-astra",
         "ChatGPT (GPT-6 Astra)",
-        "OpenAI Responses API — most capable and most expensive tier",
+        "OpenAI Responses API — previous most capable tier",
     ),
     "gpt-5.6-sol": ModelOption(
         "gpt-5.6-sol", PROVIDER_OPENAI, "gpt-5.6-sol",
@@ -299,18 +320,19 @@ MODEL_REGISTRY: Dict[str, ModelOption] = {
         default_thinking_level="LOW",
         supported_thinking_levels=("low", "medium", "high"),
     ),
-    # Gemini 4. Verified live 2026-11-14 on all three: LOW, MEDIUM and HIGH
-    # accepted, MINIMAL a 400, ``model_version`` naming the id asked for; XHIGH
-    # (google-genai 3.x) only on Hydrogen. One non-streamed request writes at
-    # most a "hop" (64K tokens, 32K on Argon and Carbon) and then stops with
-    # ``CONTINUATION``, which ``gemini_utils.finish_reason_name`` reads as
-    # MAX_TOKENS. Google advises HTTP deadlines of at least 15 minutes for Argon
-    # on hard prompts; Carbon, which thinks longer, gets the same. Temperature,
+    # Gemini 4. Hydrogen and Carbon verified live 2026-11-14: LOW, MEDIUM and
+    # HIGH accepted, MINIMAL a 400, ``model_version`` naming the id asked for;
+    # XHIGH (google-genai 3.x) only on Hydrogen. One non-streamed request
+    # writes at most a "hop" (64K tokens, 32K on Carbon) and then stops with
+    # ``CONTINUATION``; google-genai follows the continuation token itself,
+    # and one that arrives without a token is read as MAX_TOKENS
+    # (``gemini_utils.finish_reason_name``). Google advises HTTP deadlines of
+    # at least 15 minutes for its slow thinkers on hard prompts. Temperature,
     # top_p and top_k are ignored; explicit ``cachedContents`` are refused
-    # (implicit caching from 4,096 tokens). Prices are Google's list as of
-    # 2026-11-12. Authority items 217961-217963. Hydrogen and Carbon replace
-    # Pro in OCR, HTR, audio, video and issue extraction; Argon stays in the
-    # correction tier only.
+    # (implicit caching from 4,096 tokens). Authority items 217961 and 217963.
+    # Hydrogen and Carbon replace Pro in OCR, HTR, audio, video and issue
+    # extraction. Argon (217962) was dropped on 2026-12-05: Google answers it
+    # with Carbon from 2026-12-15, so its keys resolve to Carbon now.
     "gemini-4-hydrogen": ModelOption(
         "gemini-4-hydrogen", PROVIDER_GEMINI, GEMINI_4_HYDROGEN,
         "Gemini 4 Hydrogen",
@@ -318,18 +340,25 @@ MODEL_REGISTRY: Dict[str, ModelOption] = {
         default_thinking_level="LOW",
         supported_thinking_levels=("low", "medium", "high", "xhigh"),
     ),
-    "gemini-4-argon": ModelOption(
-        "gemini-4-argon", PROVIDER_GEMINI, DEFAULT_GEMINI_4_ARGON,
-        "Gemini 4 Argon",
-        "Google Gemini 4 Argon — efficient top tier; $2/$10 per 1M until 2026-11-30, then $4/$20",
+    # Gemini 4 Neon (GA 2026-11-18), Google's suggested replacement for Argon:
+    # between Hydrogen and Carbon in price, default HIGH thinking upstream.
+    # Id, ladder and rates from launch coverage of Google's model page, read
+    # 2026-12-05 and not yet probed from this repo: run the 2026-11-14 checks
+    # (MINIMAL a 400? XHIGH accepted? ``model_version``) before a bulk run.
+    # No free tier. Carbon's deadline until its latency is measured. No
+    # authority item, so correction tier only.
+    "gemini-4-neon": ModelOption(
+        "gemini-4-neon", PROVIDER_GEMINI, GEMINI_4_NEON,
+        "Gemini 4 Neon",
+        "Google Gemini 4 Neon — fast reasoning tier, after Hydrogen — $3/$15 per 1M",
         default_thinking_level="LOW",
-        supported_thinking_levels=("low", "medium", "high"),
+        supported_thinking_levels=("low", "medium", "high", "xhigh"),
         request_timeout_seconds=900.0,
     ),
     "gemini-4-carbon": ModelOption(
         "gemini-4-carbon", PROVIDER_GEMINI, GEMINI_4_CARBON,
         "Gemini 4 Carbon",
-        "Google Gemini 4 strongest model — $2/$10 per 1M until 2026-11-30, then $4/$20",
+        "Google Gemini 4 strongest model — $4/$20 per 1M",
         default_thinking_level="LOW",
         supported_thinking_levels=("low", "medium", "high"),
         request_timeout_seconds=900.0,
@@ -426,7 +455,7 @@ MODEL_REGISTRY: Dict[str, ModelOption] = {
     # Claude Opus 5.5 and Fable 5.2: the request surface of Sonnet 5.5.
     "claude-opus-5-5": ModelOption(
         "claude-opus-5-5", PROVIDER_ANTHROPIC, ANTHROPIC_OPUS_55_MODEL,
-        "Claude Opus 5.5", "Anthropic Messages API — Opus tier",
+        "Claude Opus 5.5", "Anthropic Messages API — Opus tier ($4/$20 per 1M)",
         default_reasoning_effort="medium",
         supported_reasoning_efforts=("low", "medium", "high", "xhigh", "max"),
     ),
@@ -540,19 +569,27 @@ MODEL_ALIASES = {
     "flash": "gemini-3.8-flash",
     "gemini-3.7": "gemini-3.7-flash",
     "gemini-3.8": "gemini-3.8-flash",
-    "argon": "gemini-4-argon",
-    "gemini-4": "gemini-4-argon",
-    "gemini-argon": "gemini-4-argon",
+    # Argon was dropped on 2026-12-05. Google answers it with Carbon from
+    # 2026-12-15, so its names resolve there and a run says so truthfully.
+    "gemini-4-argon": "gemini-4-carbon",
+    "argon": "gemini-4-carbon",
+    "gemini-argon": "gemini-4-carbon",
+    "gemini-4": "gemini-4-carbon",
+    "neon": "gemini-4-neon",
+    "gemini-neon": "gemini-4-neon",
     "flash-lite": "gemini-flash-lite",
     "gemini-flash-lite-latest": "gemini-flash-lite",
     "gemini-flash-lite-3.1": "gemini-3.1-flash-lite",
     "gemini-3.1-flash-lite-preview": "gemini-3.1-flash-lite",
     "openai": "gpt-6-luna",
     "gpt-5.6": "gpt-5.6-sol",
-    "sol": "gpt-6.1-sol",
+    "sol": "gpt-6.2-sol",
     "terra": "gpt-6.1-terra",
+    "gpt-6.2": "gpt-6.2-sol",
     "gpt-6.1": "gpt-6.1-sol",
-    "astra": "gpt-6-astra",
+    "astra": "gpt-6.2-astra",
+    "openai:gpt-6.2-sol": "gpt-6.2-sol",
+    "openai:gpt-6.2-astra": "gpt-6.2-astra",
     "openai:gpt-6.1-sol": "gpt-6.1-sol",
     "openai:gpt-6.1-terra": "gpt-6.1-terra",
     "openai:gpt-6-astra": "gpt-6-astra",
@@ -673,8 +710,8 @@ TEXT_EXTENDED_MODELS: List[str] = [
 # correction, its only user, writes no model annotation of its own.
 TEXT_FULL_MODELS: List[str] = [
     DEFAULT_TEXT_MODEL_KEY, "gemini-3.8-flash",
-    "gemini-4-hydrogen", "gemini-4-argon", "gemini-4-carbon",
-    "gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra",
+    "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon",
+    "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra",
     "mistral-large-4", "ministral-14b", "mistral-small",
     "glm-5.3-mistral", "glm-5.3-flash-mistral", "deepseek-v4.1-flash-mistral",
     "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2",

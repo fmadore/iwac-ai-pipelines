@@ -217,7 +217,6 @@ AI_MODEL_ITEMS: Dict[str, Dict] = {
     # Mistral-hosted open models are keyed on that route (``-mistral``); the
     # Voxtral keys are ``02b``'s API ids, which ``03``'s header lookup expects.
     "gemini-4-hydrogen": {"item_id": 217961, "display_title": "Gemini 4 Hydrogen"},
-    "gemini-4-argon": {"item_id": 217962, "display_title": "Gemini 4 Argon"},
     "gemini-4-carbon": {"item_id": 217963, "display_title": "Gemini 4 Carbon"},
     "gpt-6.1-sol": {"item_id": 217964, "display_title": "GPT-6.1 Sol"},
     "gpt-6.1-terra": {"item_id": 217965, "display_title": "GPT-6.1 Terra"},
@@ -243,13 +242,15 @@ AI_MODEL_ITEMS: Dict[str, Dict] = {
 #:
 #:   79608  "Gemini 3.6 flash"  duplicate of 79611
 #:   79609  "GPT-5.6 Luna"      deleted upstream; replaced by 79610
+#:   217962 "Gemini 4 Argon"    model dropped 2026-12-05; Google answers it
+#:                              with Carbon (217963) from 2026-12-15
 #:
 #: The rule those incidents left behind: a key here must name a pinned
 #: release. A rolling alias (``gemini-flash-latest``, ``gemini-pro-latest``)
 #: reports its own version as "… Latest", so a run through it cannot confirm
 #: the model the annotation would claim — and a model whose version cannot
 #: be stated is a model that cannot be cited.
-RETIRED_AI_MODEL_ITEM_IDS = (79608, 79609)
+RETIRED_AI_MODEL_ITEM_IDS = (79608, 79609, 217962)
 
 
 #: Page size for listing a vocabulary's properties. Omeka never removes a

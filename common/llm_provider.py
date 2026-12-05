@@ -6,6 +6,7 @@ re-exports that public catalog for compatibility and owns only SDK-backed calls.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import logging
@@ -123,7 +124,8 @@ class UsageTotals:
     output_tokens: int = 0
     cached_input_tokens: int = 0
     #: Input written to the provider's prompt cache, billed above the input
-    #: price (OpenAI, Anthropic). Part of ``input_tokens``, like cached input.
+    #: price (OpenAI, Anthropic, and the OpenRouter backends that charge for
+    #: writes). Part of ``input_tokens``, like cached input.
     cache_write_tokens: int = 0
     reasoning_tokens: int = 0
     cost_usd: Optional[float] = None
@@ -209,7 +211,10 @@ class TruncatedOutputError(PermanentError, RuntimeError):
 #: formats: OpenAI Responses ``incomplete_details.reason``, Gemini
 #: ``finish_reason``, Anthropic ``stop_reason``, and the chat-completions
 #: ``finish_reason`` that Mistral, OpenRouter and vLLM report. ``continuation``
-#: is Gemini 4 stopping at one request's output cap.
+#: is Gemini 4 stopping at one request's output cap: google-genai follows the
+#: continuation token itself (``automatic_continuation``, on by default) and
+#: returns the merged answer, so one that still reaches here came without a
+#: token and the answer is incomplete.
 _TRUNCATED_FINISH_REASONS = frozenset(
     {"max_output_tokens", "max_tokens", "length", "model_length",
      "model_context_window_exceeded", "continuation"}
@@ -260,6 +265,20 @@ def _raise_if_truncated(route: str, model: str, reason: Any) -> None:
         raise BlockedOutputError(route, model, name)
     if name in _TRUNCATED_FINISH_REASONS:
         raise TruncatedOutputError(route, model, name)
+
+
+def prompt_cache_key(system_prompt: str) -> str:
+    """The cache-routing key for every request that shares ``system_prompt``.
+
+    OpenAI and Mistral route a request to a cache machine by
+    ``prompt_cache_key`` first and by a hash of the prompt's opening tokens
+    second. Without a key, a run's requests scatter across machines and each
+    one rebuilds the cache for the same instructions; with one per system
+    prompt they land where those instructions are already cached. A digest
+    rather than the text: the key is sent on every request and stored with
+    the cache entry.
+    """
+    return hashlib.sha256(system_prompt.encode("utf-8")).hexdigest()[:32]
 
 
 class BaseLLMClient:
@@ -417,6 +436,7 @@ class OpenAIResponsesClient(BaseLLMClient):
             model=self.option.model,
             input=self._cached_input(system_prompt, user_prompt),
             prompt_cache_options={"mode": "explicit"},
+            prompt_cache_key=prompt_cache_key(system_prompt),
             text={"verbosity": text_verbosity},
             reasoning={"effort": reasoning_effort},
             store=bool(effective_config.store),
@@ -466,6 +486,7 @@ class OpenAIResponsesClient(BaseLLMClient):
             model=self.option.model,
             input=self._cached_input(system_prompt, user_prompt),
             prompt_cache_options={"mode": "explicit"},
+            prompt_cache_key=prompt_cache_key(system_prompt),
             text_format=response_schema,
             text={"verbosity": text_verbosity},
             reasoning={"effort": reasoning_effort},
@@ -716,6 +737,7 @@ class MistralClient(BaseLLMClient):
             ],
             **({} if temp is None else {"temperature": temp}),
             **({} if effort is None else {"reasoning_effort": effort}),
+            prompt_cache_key=prompt_cache_key(system_prompt),
         )
 
         self._record_usage(response)
@@ -727,9 +749,12 @@ class MistralClient(BaseLLMClient):
         return ""
 
     def _record_usage(self, response: Any) -> None:
+        # Mistral caches shared prefixes on its own and reports the hits here,
+        # inside ``prompt_tokens`` as OpenAI does.
         self.usage.add(
             input_tokens=_attr(response, "usage", "prompt_tokens"),
             output_tokens=_attr(response, "usage", "completion_tokens"),
+            cached_input_tokens=_attr(response, "usage", "prompt_tokens_details", "cached_tokens"),
         )
 
     def _check_complete(self, response: Any) -> None:
@@ -802,6 +827,7 @@ class MistralClient(BaseLLMClient):
         common = {
             **({} if temp is None else {"temperature": temp}),
             **({} if effort is None else {"reasoning_effort": effort}),
+            "prompt_cache_key": prompt_cache_key(system_prompt),
         }
 
         if not reasoning_on:
@@ -1061,6 +1087,9 @@ class OpenRouterClient(BaseLLMClient):
             input_tokens=_attr(response, "usage", "prompt_tokens"),
             output_tokens=_attr(response, "usage", "completion_tokens"),
             cached_input_tokens=_attr(response, "usage", "prompt_tokens_details", "cached_tokens"),
+            # Billed above the input price on the backends that charge for
+            # writes (Anthropic, Gemini); OpenRouter reports it for every one.
+            cache_write_tokens=_attr(response, "usage", "prompt_tokens_details", "cache_write_tokens"),
             reasoning_tokens=_attr(response, "usage", "completion_tokens_details", "reasoning_tokens"),
             cost_usd=_attr(response, "usage", "cost"),
         )
