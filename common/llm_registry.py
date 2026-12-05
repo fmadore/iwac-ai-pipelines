@@ -303,8 +303,9 @@ MODEL_REGISTRY: Dict[str, ModelOption] = {
     # accepted, MINIMAL a 400, ``model_version`` naming the id asked for; XHIGH
     # (google-genai 3.x) only on Hydrogen. One non-streamed request writes at
     # most a "hop" (64K tokens, 32K on Argon and Carbon) and then stops with
-    # ``CONTINUATION``, which ``gemini_utils.finish_reason_name`` reads as
-    # MAX_TOKENS. Google advises HTTP deadlines of at least 15 minutes for Argon
+    # ``CONTINUATION``; google-genai follows the continuation token itself, and
+    # one that arrives without a token is read as MAX_TOKENS
+    # (``gemini_utils.finish_reason_name``). Google advises HTTP deadlines of at least 15 minutes for Argon
     # on hard prompts; Carbon, which thinks longer, gets the same. Temperature,
     # top_p and top_k are ignored; explicit ``cachedContents`` are refused
     # (implicit caching from 4,096 tokens). Prices are Google's list as of
@@ -321,7 +322,7 @@ MODEL_REGISTRY: Dict[str, ModelOption] = {
     "gemini-4-argon": ModelOption(
         "gemini-4-argon", PROVIDER_GEMINI, DEFAULT_GEMINI_4_ARGON,
         "Gemini 4 Argon",
-        "Google Gemini 4 Argon — efficient top tier; $2/$10 per 1M until 2026-11-30, then $4/$20",
+        "Google Gemini 4 Argon — efficient top tier; $4/$20 per 1M",
         default_thinking_level="LOW",
         supported_thinking_levels=("low", "medium", "high"),
         request_timeout_seconds=900.0,
@@ -329,7 +330,7 @@ MODEL_REGISTRY: Dict[str, ModelOption] = {
     "gemini-4-carbon": ModelOption(
         "gemini-4-carbon", PROVIDER_GEMINI, GEMINI_4_CARBON,
         "Gemini 4 Carbon",
-        "Google Gemini 4 strongest model — $2/$10 per 1M until 2026-11-30, then $4/$20",
+        "Google Gemini 4 strongest model — $4/$20 per 1M",
         default_thinking_level="LOW",
         supported_thinking_levels=("low", "medium", "high"),
         request_timeout_seconds=900.0,
@@ -426,7 +427,7 @@ MODEL_REGISTRY: Dict[str, ModelOption] = {
     # Claude Opus 5.5 and Fable 5.2: the request surface of Sonnet 5.5.
     "claude-opus-5-5": ModelOption(
         "claude-opus-5-5", PROVIDER_ANTHROPIC, ANTHROPIC_OPUS_55_MODEL,
-        "Claude Opus 5.5", "Anthropic Messages API — Opus tier",
+        "Claude Opus 5.5", "Anthropic Messages API — Opus tier ($4/$20 per 1M)",
         default_reasoning_effort="medium",
         supported_reasoning_efforts=("low", "medium", "high", "xhigh", "max"),
     ),

@@ -549,9 +549,9 @@ The provider supports these models via the `MODEL_REGISTRY`:
 | `gemini-3.5-flash-lite` | Gemini | `gemini-3.5-flash-lite` | Gemini 3.5 Flash-Lite | Version-pinned; the generation-2 sentiment panel's Gemini seat |
 | `gemini-3.1-flash-lite` | Gemini | `gemini-3.1-flash-lite` | Gemini 3.1 Flash-Lite | Version-pinned |
 | `gemini-3.1-pro` | Gemini | `gemini-3.1-pro-preview` | Gemini 3.1 Pro | Kept for the annotations written with item 78536; in no tier |
-| `gemini-4-argon` | Gemini | `gemini-4-argon` | Gemini 4 Argon | Google's flagship since October 2026; `LOW`/`MEDIUM`/`HIGH` thinking only; $2/$10 per 1M until 2026-11-30, then $4/$20; no free tier; 900 s request deadline. In the correction tier only |
+| `gemini-4-argon` | Gemini | `gemini-4-argon` | Gemini 4 Argon | Google's flagship since October 2026; `LOW`/`MEDIUM`/`HIGH` thinking only; $4/$20 per 1M; no free tier; 900 s request deadline. In the correction tier only |
 | `gemini-4-hydrogen` | Gemini | `gemini-4-hydrogen` | Gemini 4 Hydrogen | Gemini 4 fast tier; `LOW`/`MEDIUM`/`HIGH`/`XHIGH` thinking; $1.50/$7.50 per 1M. In the document and correction tiers (authority item 217961) |
-| `gemini-4-carbon` | Gemini | `gemini-4-carbon` | Gemini 4 Carbon | Google's strongest model; `LOW`/`MEDIUM`/`HIGH` thinking only; $2/$10 per 1M until 2026-11-30, then $4/$20; 900 s request deadline. **The quality choice** in the document and correction tiers (authority item 217963) |
+| `gemini-4-carbon` | Gemini | `gemini-4-carbon` | Gemini 4 Carbon | Google's strongest model; `LOW`/`MEDIUM`/`HIGH` thinking only; $4/$20 per 1M; 900 s request deadline. **The quality choice** in the document and correction tiers (authority item 217963) |
 | `gemma-4` | Gemini | `gemma-4-31b-it` | Gemma 4 31B | Dense open-weights flagship, served on `GEMINI_API_KEY`; text + image only, `MINIMAL`/`HIGH` thinking only |
 | `gemma-4-openrouter` | OpenRouter | `google/gemma-4-31b-it` | Gemma 4 31B (OpenRouter) | The same weights through OpenRouter under `data_collection: deny`; the route NER, reference indexing and the sentiment panel use |
 | `mistral-large-4` | Mistral | `mistral-large-4-0` | Mistral Large 4 | Flagship, 1M context; effort `low`/`medium`/`high`; in the correction tier only |
@@ -737,7 +737,7 @@ same request is declined again on the same model; another model may answer it.
 
 Every client keeps `client.usage` (`UsageTotals`): requests, input/output
 tokens, cached input, input written to the prompt cache (OpenAI and Claude bill
-it at 1.25x) and reasoning tokens where the provider reports them, and cost
+it at 1.25x; OpenRouter reports it for every backend) and reasoning tokens where the provider reports them, and cost
 where the provider states it (OpenRouter's `usage.cost`; elsewhere `None`
 rather than a guess from a rate card). `usage.summary()` is one line for a run
 summary, which NER, summarization and reference enrichment print.
@@ -760,6 +760,25 @@ request's only `prompt_cache_breakpoint`, with `prompt_cache_options.mode =
 "explicit"`. OpenAI's implicit caching puts the breakpoint at the end of the
 request, so every article would be written to the cache at 1.25× the input
 price and never read back.
+
+#### Prompt caching by provider
+
+Every client caches the shared system prompt and only that; the item after it is
+read once. What each one sends:
+
+| Route | Breakpoint | Routing key | Hits reported in |
+|---|---|---|---|
+| OpenAI | `prompt_cache_breakpoint` on the developer message, `mode: "explicit"` | `prompt_cache_key` | `input_tokens_details.cached_tokens` / `.cache_write_tokens` |
+| Anthropic | `cache_control` on the system block (5-minute TTL) | — | `cache_read_input_tokens` / `cache_creation_input_tokens` |
+| Mistral | automatic prefix | `prompt_cache_key` | `prompt_tokens_details.cached_tokens` |
+| Gemini | implicit only; Gemini 4 refuses `cachedContents` | — | `cached_content_token_count` |
+| OpenRouter | the backend's automatic caching; OpenRouter pins later requests to the backend that served a hit | none — `require_parameters` would drop backends without the field | `prompt_tokens_details.cached_tokens` / `.cache_write_tokens` |
+| Self-hosted (vLLM) | automatic prefix caching on the server | — | `prompt_tokens_details.cached_tokens` when the server reports it |
+
+`prompt_cache_key(system_prompt)` is a digest of the system prompt, so every
+request of a run shares one key and lands on the machine that already holds
+those instructions. The system prompt has to stay byte-identical for any of this
+to work: nothing per-item (a date, an ID, a title) belongs in it.
 
 The Gemini text client sends the four adjustable harm categories
 (`llm_registry.GEMINI_SAFETY_CATEGORIES`) at `BLOCK_NONE`, as the multimodal

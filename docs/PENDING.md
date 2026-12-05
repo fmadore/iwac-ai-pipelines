@@ -4,7 +4,7 @@ What is known to be unfinished, and what closes each item. Remove an entry when
 it is done and record what happened in [CHANGELOG.md](../CHANGELOG.md); add one
 whenever a change stops short of where it should end.
 
-Last reviewed 2026-11-18.
+Last reviewed 2026-12-05.
 
 ## Models from Kalamu: compare, then promote
 
@@ -26,6 +26,26 @@ compared on real material and placed
 - **Voxtral Small Transcribe 3** is `02b`'s default and in preview; compare it
   with Gemini 3.5 Transcribe on the Hausa and French recordings before a bulk
   run.
+
+## Released since the last catalog review, not registered
+
+Found in the 2026-12-05 provider review; none has been probed live or has an
+authority item. Register one only after both, and say where it goes:
+
+- **Gemini 4 Neon.** Thinking levels and caching as reported by third parties
+  only (implicit caching, `low`…`xhigh`). Probe with the Gemini 4 checks of
+  2026-11-14 before trusting either.
+- **GPT-6.2 Astra and Sol.** No `none` effort, and no `flex` tier on 6.2 or any
+  later OpenAI model: `AI_summary/02 --service-tier flex` only works while it
+  pins an earlier model.
+
+## Cache routing keys: confirm on a live run
+
+Since 2026-12-05 OpenAI and Mistral requests carry `prompt_cache_key`.
+Closes when a short NER or summary run on each shows cached input in
+`usage.summary()`, and the figure is noted in the changelog entry. If Mistral's
+hit rate is still nil, its caching may apply to the Conversations API only;
+drop the key from `MistralClient` then.
 
 ## Annotations that name Gemini 3.7 Flash but were written by 3.8
 
@@ -89,8 +109,6 @@ articles on 2026-10-23. Left:
   or README in the repository names them in a command; `LEGACY_CLI_MODEL_KEYS`
   is still accepted by `--model` in NER, summaries and both OCR-correction
   scripts. Drop it once no saved command outside the repository uses them.
-- **2026-11-30** — Gemini 4 Argon's introductory $2/$10 per 1M ends; $4/$20
-  from 2026-12-01. Update the registry description.
 - **2027-01-01** — Gemini 3.8 Flash goes from $0.75/$3.75 to $1.50/$7.50 per
   1M tokens. Re-estimate the cost of any bulk run that would cross that date,
   and update the registry description.
@@ -122,6 +140,10 @@ articles on 2026-10-23. Left:
   `response_json_schema` (full JSON Schema) beside `response_schema`, which is
   converted to Google's OpenAPI subset. Switching is only worth it once Gemma 4
   on the Gemini route has been checked against it.
+- **Message Batches for bulk passes.** Anthropic, OpenAI and Mistral bill
+  batch requests at half price. The Haiku sentiment pass (16,617 articles) and
+  bulk NER would qualify; the cost is a submit/poll/collect step in place of
+  the thread pool, and checkpoints keyed by request ID.
 - **Page processor retries.** A transient error on the inline request
   (429/500/503) is not retried inline: the page goes straight to a Files API
   upload, which does retry. Retrying inline first would save an upload per

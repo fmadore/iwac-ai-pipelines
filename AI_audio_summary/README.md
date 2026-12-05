@@ -222,7 +222,7 @@ still stops the run and saves what completed.
 | `gemini-flash-lite-latest` | Fastest | Good | ~$0.20-1/hour |
 | `gemini-3.8-flash` | Faster | Good | ~$0.50-2/hour |
 | `gemini-4-hydrogen` | Fast | Gemini 4 fast tier | $1.50/$7.50 per 1M tokens |
-| `gemini-4-carbon` | Slower | Highest | $2/$10 per 1M tokens until 2026-11-30, then $4/$20 |
+| `gemini-4-carbon` | Slower | Highest | $4/$20 per 1M tokens |
 
 Use Flash-Lite for clean, single-speaker recordings on a budget, Flash or Hydrogen for general use, Carbon for noisy audio or multiple speakers. Gemini 4 writes at most 32K tokens per request on Carbon (64K on Hydrogen) before stopping, so split long recordings with `--split`.
 

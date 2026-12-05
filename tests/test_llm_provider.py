@@ -25,6 +25,7 @@ from common.llm_provider import (
     clamp_thinking_level,
     get_model_option,
     normalize_model_key,
+    prompt_cache_key,
 )
 
 
@@ -1380,6 +1381,62 @@ def test_openai_caches_only_the_instructions(monkeypatch):
             "prompt_cache_breakpoint": {"mode": "explicit"},
         }]
         assert user == {"role": "user", "content": "article"}
+
+
+def test_openai_routes_one_system_prompt_to_one_cache(monkeypatch):
+    """Without a key a run's requests scatter and each rebuilds the same cache."""
+    client, stub = _openai_client_with_stub(monkeypatch, parsed=_Sample(required_field="ok"))
+    stub.responses.create.return_value = MagicMock(output_text="texte", output=[])
+
+    client.generate("instructions", "article one")
+    client.generate_structured("instructions", "article two", _Sample)
+    client.generate("other instructions", "article one")
+
+    first, third = (c.kwargs["prompt_cache_key"] for c in stub.responses.create.call_args_list)
+    assert first == stub.responses.parse.call_args.kwargs["prompt_cache_key"]
+    assert first == prompt_cache_key("instructions")
+    assert first != third
+    assert len(first) <= 64  # OpenAI's limit on the field
+    assert "instructions" not in first
+
+
+def test_mistral_routes_by_system_prompt_and_records_cache_hits(monkeypatch):
+    from common.llm_provider import MistralClient
+
+    monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
+    monkeypatch.setattr("common.llm_provider.Mistral", MagicMock())
+    client = MistralClient(MODEL_REGISTRY["mistral-large-4"])
+    stub = MagicMock()
+    usage = MagicMock(prompt_tokens=3_000, completion_tokens=50,
+                      prompt_tokens_details=MagicMock(cached_tokens=2_048))
+    stub.chat.complete.return_value = MagicMock(
+        choices=[MagicMock(finish_reason="stop", message=MagicMock(content="ok"))], usage=usage,
+    )
+    client._client = stub
+
+    assert client.generate("instructions", "article") == "ok"
+
+    assert stub.chat.complete.call_args.kwargs["prompt_cache_key"] == prompt_cache_key("instructions")
+    assert client.usage.cached_input_tokens == 2_048
+
+
+def test_openrouter_sends_no_cache_key_but_records_cache_writes(monkeypatch):
+    """``require_parameters`` routes only to backends supporting every field
+    sent, so an OpenAI-only field could leave a request with no backend."""
+    client, stub = _openrouter_client_with_stub(monkeypatch, message=_message(content="ok"))
+    response = stub.chat.completions.create.return_value
+    response.usage = MagicMock(
+        prompt_tokens=4_000, completion_tokens=10, cost=0.001,
+        prompt_tokens_details=MagicMock(cached_tokens=0, cache_write_tokens=3_900),
+        completion_tokens_details=MagicMock(reasoning_tokens=0),
+    )
+
+    client.generate("system", "user")
+
+    kwargs = stub.chat.completions.create.call_args.kwargs
+    assert "prompt_cache_key" not in kwargs
+    assert "prompt_cache_key" not in kwargs["extra_body"]
+    assert client.usage.cache_write_tokens == 3_900
 
 
 def test_openai_plain_refusal_is_an_error_not_an_empty_answer(monkeypatch):

@@ -9,6 +9,38 @@ the changelog tells stories.
 
 ## Unreleased
 
+### 2026-12-05 — Provider review: cache routing, cache accounting, continuation
+
+The adapters were checked against the newest SDK releases (google-genai 3.7.0,
+openai 3.65.0, mistralai 3.11.0, anthropic 2.17.0; suite green on all four) and
+the providers' current documentation.
+
+- **Cache routing keys.** OpenAI and Mistral route by `prompt_cache_key` before
+  the prefix hash, and neither client sent one, so a run's requests could land
+  on machines that had never seen its instructions. Both now send
+  `prompt_cache_key(system_prompt)`, a digest that is the same for every request
+  of a run. OpenRouter does not: `require_parameters` admits only backends that
+  support every field sent, and the key is an OpenAI field. It pins requests to
+  the backend that served a cache hit on its own.
+- **Cache accounting.** Mistral's cached input
+  (`prompt_tokens_details.cached_tokens`) and OpenRouter's cache writes
+  (`prompt_tokens_details.cache_write_tokens`) were dropped from
+  `UsageTotals`; both are recorded now. `common/README.md` has a table of what
+  each route sends and where its hits are reported.
+- **Gemini 4 `CONTINUATION`.** The 2026-11-14 entry said such an answer is
+  marked cut off. google-genai has followed continuation tokens itself since at
+  least 3.0 (`automatic_continuation`, on by default) and returns the merged
+  response, so a long transcript or page is completed, at one billed request
+  per hop and outside the rate limiter. Only a `CONTINUATION` that arrives
+  without a token still reads as `MAX_TOKENS`. Docstrings corrected; no code
+  change.
+- Gemini 4 Argon's and Carbon's descriptions give the $4/$20 price in force
+  since 2026-12-01.
+- Checked and left as they are: Anthropic requests under API version
+  2026-10-21 (no sampling parameters, effort in `output_config`, schema in
+  `output_config.format`, `stop_details` read on refusal); OpenAI's explicit
+  breakpoint; Mistral Large 4's `low`/`medium`/`high` effort set.
+
 ### 2026-12-01 — Audit fixes: backfills, resumes and refusals
 
 A whole-repository audit found ten places where a resume or a partial run

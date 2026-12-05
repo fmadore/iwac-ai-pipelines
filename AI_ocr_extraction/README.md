@@ -61,7 +61,7 @@ python 02_mistral_ocr_processor.py --rpm 30 # space requests to 30/minute
 |-------|-------|---------|------|-------|
 | Gemini 3.8 Flash (`gemini-3.8-flash`) | Fast | Good | Low | Recommended for most documents |
 | Gemini 4 Hydrogen (`gemini-4-hydrogen`) | Fast | Gemini 4 fast tier | $1.50/$7.50 per 1M | Its model card reports more unjustified refusals than 3.8 Flash |
-| Gemini 4 Carbon (`gemini-4-carbon`) | Slower | Highest | $2/$10 per 1M until 2026-11-30, then $4/$20 | Complex layouts, poor scans; 900 s request deadline |
+| Gemini 4 Carbon (`gemini-4-carbon`) | Slower | Highest | $4/$20 per 1M | Complex layouts, poor scans; 900 s request deadline |
 
 **Recommendation**: Start with Gemini 3.8 Flash or Hydrogen. Switch to Carbon for challenging documents.
 

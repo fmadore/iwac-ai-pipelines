@@ -288,9 +288,14 @@ def finish_reason_name(finish_reason) -> str:
 
     Tolerates a ``types.FinishReason`` (or ``BlockedReason``) enum, a plain
     string such as ``"FinishReason.RECITATION"``, or ``None`` (``UNKNOWN``).
-    Gemini 4's ``CONTINUATION`` (one request's output cap reached, more
-    available through a continuation token these pipelines never send) is
-    reported as ``MAX_TOKENS``, so every caller salvages and marks it as cut off.
+    Gemini 4's ``CONTINUATION`` is reported as ``MAX_TOKENS``. A Gemini 4
+    request writes at most one hop (32K tokens without streaming) and returns
+    a continuation token with it; google-genai sends the follow-up requests
+    itself (``automatic_continuation``, on by default in every release the
+    dependency bounds allow) and returns the merged response. A
+    ``CONTINUATION`` that still reaches a caller came without a token, so the
+    text is cut off and every caller salvages and marks it as such. Each hop is a separate billed request under the same
+    per-request deadline, and none goes through the rate limiter.
     """
     if finish_reason is None:
         return "UNKNOWN"
