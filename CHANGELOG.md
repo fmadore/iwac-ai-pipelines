@@ -9,6 +9,66 @@ the changelog tells stories.
 
 ## Unreleased
 
+### 2026-12-05 — Gemini 4 Neon and GPT-6.2 in; Gemini 4 Argon out
+
+- **Gemini 4 Neon** (`gemini-4-neon`, aliases `neon`, `gemini-neon`): LOW
+  through XHIGH thinking, $3/$15 per 1M, no free tier, Carbon's 900 s
+  deadline. In `TEXT_FULL_MODELS` (OCR correction) only: it has no authority
+  item.
+- **GPT-6.2 Sol and Astra** (`gpt-6.2-sol`, `gpt-6.2-astra`): efforts `low` …
+  `max`, no `none`; $2/$0.10/$10 and $8/$0.40/$40 per 1M. They take `sol`,
+  `astra` and the two full-tier slots from GPT-6.1 Sol and GPT-6 Astra, which
+  stay reachable by key with their authority items. No items of their own yet.
+- **Gemini 4 Argon dropped.** Google deprecated it and answers
+  `gemini-4-argon` with Carbon from 2026-12-15, which `check_served_model`
+  would have turned into a stopped run. The registry entry, its
+  `AI_MODEL_ITEMS` entry and its tier slot are gone, and its item 217962 joins
+  `RETIRED_AI_MODEL_ITEM_IDS`. Argon only ever sat in the correction tier,
+  which writes no model annotation, so no annotation points at it. `argon`,
+  `gemini-argon`, `gemini-4` and `gemini-4-argon` now resolve to Carbon, as
+  Google's routing does, so a saved command still runs and records the model
+  that answered.
+- The three new models' details come from launch coverage, not from the
+  vendors' pages (out of this session's network) or a live call; see
+  `docs/PENDING.md`.
+- Docs follow: the model, alias and thinking-level tables in the READMEs, the
+  OCR-correction menus, and the audio and video READMEs, which said Gemini 4
+  stops at its per-request cap (the SDK continues). CLAUDE.md gains two
+  rules: retire a re-routed model by aliasing it to the model that answers,
+  and keep the system prompt byte-identical because it is the cache prefix.
+
+### 2026-12-05 — Provider review: cache routing, cache accounting, continuation
+
+The adapters were checked against the newest SDK releases (google-genai 3.7.0,
+openai 3.65.0, mistralai 3.11.0, anthropic 2.17.0; suite green on all four) and
+the providers' current documentation.
+
+- **Cache routing keys.** OpenAI and Mistral route by `prompt_cache_key` before
+  the prefix hash, and neither client sent one, so a run's requests could land
+  on machines that had never seen its instructions. Both now send
+  `prompt_cache_key(system_prompt)`, a digest that is the same for every request
+  of a run. OpenRouter does not: `require_parameters` admits only backends that
+  support every field sent, and the key is an OpenAI field. It pins requests to
+  the backend that served a cache hit on its own.
+- **Cache accounting.** Mistral's cached input
+  (`prompt_tokens_details.cached_tokens`) and OpenRouter's cache writes
+  (`prompt_tokens_details.cache_write_tokens`) were dropped from
+  `UsageTotals`; both are recorded now. `common/README.md` has a table of what
+  each route sends and where its hits are reported.
+- **Gemini 4 `CONTINUATION`.** The 2026-11-14 entry said such an answer is
+  marked cut off. google-genai has followed continuation tokens itself since at
+  least 3.0 (`automatic_continuation`, on by default) and returns the merged
+  response, so a long transcript or page is completed, at one billed request
+  per hop and outside the rate limiter. Only a `CONTINUATION` that arrives
+  without a token still reads as `MAX_TOKENS`. Docstrings corrected; no code
+  change.
+- Gemini 4 Argon's and Carbon's descriptions give the $4/$20 price in force
+  since 2026-12-01.
+- Checked and left as they are: Anthropic requests under API version
+  2026-10-21 (no sampling parameters, effort in `output_config`, schema in
+  `output_config.format`, `stop_details` read on refusal); OpenAI's explicit
+  breakpoint; Mistral Large 4's `low`/`medium`/`high` effort set.
+
 ### 2026-12-01 — Audit fixes: backfills, resumes and refusals
 
 A whole-repository audit found ten places where a resume or a partial run
