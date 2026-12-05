@@ -43,7 +43,9 @@ def test_alias_normalization():
 def test_gpt_56_tier_aliases():
     assert normalize_model_key("luna") == "gpt-6-luna"
     assert normalize_model_key("terra") == "gpt-6.1-terra"
-    assert normalize_model_key("sol") == "gpt-6.1-sol"
+    assert normalize_model_key("sol") == "gpt-6.2-sol"
+    assert normalize_model_key("astra") == "gpt-6.2-astra"
+    assert normalize_model_key("gpt-6.1") == "gpt-6.1-sol"
     # The bare id routes to Sol, matching OpenAI's own routing.
     assert normalize_model_key("gpt-5.6") == "gpt-5.6-sol"
 
@@ -1095,8 +1097,9 @@ def test_gemini_38_flash_has_no_minimal_rung():
     assert clamp_thinking_level("gemini-3.8-flash", "minimal") == "low"
 
 
-def test_gpt_61_sol_takes_the_sol_slot_and_keeps_older_sols_reachable():
-    assert get_model_option("sol").model == "gpt-6.1-sol"
+def test_gpt_62_sol_takes_the_sol_slot_and_keeps_older_sols_reachable():
+    assert get_model_option("sol").model == "gpt-6.2-sol"
+    assert get_model_option("gpt-6.1-sol").model == "gpt-6.1-sol"
     assert get_model_option("terra").model == "gpt-6.1-terra"
     assert get_model_option("gpt-6-sol").model == "gpt-6-sol"
     assert get_model_option("openai:gpt-6-sol").model == "gpt-6-sol"
@@ -1118,10 +1121,11 @@ def test_models_without_authority_items_stay_out_of_stamping_tiers():
     assert normalize_model_key("gemini-3.8") == "gemini-3.8-flash"
 
 
-@pytest.mark.parametrize("key", ["gemini-4-hydrogen", "gemini-4-argon", "gemini-4-carbon"])
+@pytest.mark.parametrize("key", ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"])
 def test_gemini_4_models_are_registered(key):
-    """Verified live 2026-11-14: no MINIMAL rung. A key without an authority
-    item stays in the correction tier, which writes no model annotation."""
+    """No MINIMAL rung (Hydrogen and Carbon verified live 2026-11-14). A key
+    without an authority item stays in the correction tier, which writes no
+    model annotation."""
     from common.iwac_config import AI_MODEL_ITEMS
     from common.llm_registry import DOCUMENT_MODELS
 
@@ -1157,7 +1161,7 @@ def test_multimodal_deadline_follows_the_registry():
     )
 
     assert multimodal_timeout_for("gemini-4-carbon") == 900.0
-    assert multimodal_timeout_for("gemini-4-argon") == 900.0
+    assert multimodal_timeout_for("gemini-4-neon") == 900.0
     assert multimodal_timeout_for("gemini-4-hydrogen") == DEFAULT_MULTIMODAL_REQUEST_TIMEOUT_SECONDS
     assert multimodal_timeout_for(None) == DEFAULT_MULTIMODAL_REQUEST_TIMEOUT_SECONDS
 
@@ -1169,7 +1173,7 @@ def test_gemini_4_continuation_counts_as_cut_off():
     assert finish_reason_name("FinishReason.CONTINUATION") == "MAX_TOKENS"
     assert finish_reason_name("STOP") == "STOP"
     with pytest.raises(TruncatedOutputError):
-        _raise_if_truncated("gemini", "gemini-4-argon", "CONTINUATION")
+        _raise_if_truncated("gemini", "gemini-4-carbon", "CONTINUATION")
 
 
 def test_rerouted_gemini_3_7_is_offered_nowhere():
@@ -1302,16 +1306,49 @@ def test_a_truncated_answer_is_never_retried():
     assert len(calls) == 1
 
 
-# --- Gemini 4 Argon -------------------------------------------------------
+# --- Gemini 4 Neon; Argon dropped ------------------------------------------
 
 
-def test_gemini_4_argon_has_no_minimal_rung():
-    """Google's model page: low/medium/high, default medium, no MINIMAL."""
-    option = get_model_option("argon")
-    assert option.model == "gemini-4-argon"
-    assert option.supported_thinking_levels == ("low", "medium", "high")
+def test_gemini_4_neon_offers_xhigh_but_no_minimal():
+    option = get_model_option("neon")
+    assert option.model == "gemini-4-neon"
+    assert option.supported_thinking_levels == ("low", "medium", "high", "xhigh")
     assert option.default_temperature is None
-    assert clamp_thinking_level("gemini-4-argon", "minimal") == "low"
+    assert clamp_thinking_level("gemini-4-neon", "minimal") == "low"
+
+
+@pytest.mark.parametrize("name", ["gemini-4-argon", "argon", "gemini-argon", "gemini-4"])
+def test_argon_names_resolve_to_carbon(name):
+    """Google answers Argon with Carbon from 2026-12-15. Resolving there in the
+    registry means a run records the model that really answered, instead of
+    stamping Argon and failing ``check_served_model`` mid-run."""
+    from common.iwac_config import AI_MODEL_ITEMS, RETIRED_AI_MODEL_ITEM_IDS
+    from common.llm_registry import DOCUMENT_MODELS, TEXT_OPEN_MODELS
+
+    assert get_model_option(name).model == "gemini-4-carbon"
+    assert "gemini-4-argon" not in MODEL_REGISTRY
+    assert "gemini-4-argon" not in AI_MODEL_ITEMS
+    assert 217962 in RETIRED_AI_MODEL_ITEM_IDS
+    for tier in (TEXT_ECONOMY_MODELS, TEXT_EXTENDED_MODELS, TEXT_FULL_MODELS,
+                 TEXT_OPEN_MODELS, DOCUMENT_MODELS):
+        assert "gemini-4-argon" not in tier
+
+
+@pytest.mark.parametrize("key", ["gpt-6.2-sol", "gpt-6.2-astra"])
+def test_gpt_62_takes_the_full_tier_from_its_predecessors(key):
+    from common.iwac_config import AI_MODEL_ITEMS
+
+    option = MODEL_REGISTRY[key]
+    assert option.model == key
+    assert option.default_temperature is None
+    assert "none" not in option.supported_reasoning_efforts
+    assert key in TEXT_FULL_MODELS
+    assert key not in AI_MODEL_ITEMS
+    assert "gpt-6.1-sol" not in TEXT_FULL_MODELS
+    assert "gpt-6-astra" not in TEXT_FULL_MODELS
+    # Superseded, still reachable: older runs and checkpoints name them.
+    assert get_model_option("gpt-6.1-sol").model == "gpt-6.1-sol"
+    assert get_model_option("gpt-6-astra").model == "gpt-6-astra"
 
 
 # --- Request shape ported from Kalamu ---------------------------------------
@@ -1483,15 +1520,16 @@ def test_gemini_reads_the_sdk_enums_it_is_really_given(monkeypatch):
         client.generate("system", "user")
 
 
-def test_argon_gets_the_deadline_google_advises(monkeypatch):
-    """Google: HTTP timeouts of at least 15 minutes for hard Argon prompts."""
+def test_slow_gemini_4_models_get_the_deadline_google_advises(monkeypatch):
+    """Google: HTTP timeouts of at least 15 minutes for hard prompts."""
     from common.llm_registry import DEFAULT_REQUEST_TIMEOUT_SECONDS
 
-    assert _gemini_client(monkeypatch, key="gemini-4-argon").config.request_timeout_seconds == 900.0
+    assert _gemini_client(monkeypatch, key="gemini-4-carbon").config.request_timeout_seconds == 900.0
+    assert _gemini_client(monkeypatch, key="gemini-4-neon").config.request_timeout_seconds == 900.0
     assert (_gemini_client(monkeypatch, key="gemini-3.8-flash").config.request_timeout_seconds
             == DEFAULT_REQUEST_TIMEOUT_SECONDS)
     monkeypatch.setattr("common.llm_provider.genai", MagicMock())
     tight = GeminiGenerateContentClient(
-        MODEL_REGISTRY["gemini-4-argon"], LLMConfig(request_timeout_seconds=60.0)
+        MODEL_REGISTRY["gemini-4-carbon"], LLMConfig(request_timeout_seconds=60.0)
     )
     assert tight.config.request_timeout_seconds == 60.0

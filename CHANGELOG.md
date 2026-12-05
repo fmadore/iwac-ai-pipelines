@@ -9,6 +9,29 @@ the changelog tells stories.
 
 ## Unreleased
 
+### 2026-12-05 — Gemini 4 Neon and GPT-6.2 in; Gemini 4 Argon out
+
+- **Gemini 4 Neon** (`gemini-4-neon`, aliases `neon`, `gemini-neon`): LOW
+  through XHIGH thinking, $3/$15 per 1M, no free tier, Carbon's 900 s
+  deadline. In `TEXT_FULL_MODELS` (OCR correction) only: it has no authority
+  item.
+- **GPT-6.2 Sol and Astra** (`gpt-6.2-sol`, `gpt-6.2-astra`): efforts `low` …
+  `max`, no `none`; $2/$0.10/$10 and $8/$0.40/$40 per 1M. They take `sol`,
+  `astra` and the two full-tier slots from GPT-6.1 Sol and GPT-6 Astra, which
+  stay reachable by key with their authority items. No items of their own yet.
+- **Gemini 4 Argon dropped.** Google deprecated it and answers
+  `gemini-4-argon` with Carbon from 2026-12-15, which `check_served_model`
+  would have turned into a stopped run. The registry entry, its
+  `AI_MODEL_ITEMS` entry and its tier slot are gone, and its item 217962 joins
+  `RETIRED_AI_MODEL_ITEM_IDS`. Argon only ever sat in the correction tier,
+  which writes no model annotation, so no annotation points at it. `argon`,
+  `gemini-argon`, `gemini-4` and `gemini-4-argon` now resolve to Carbon, as
+  Google's routing does, so a saved command still runs and records the model
+  that answered.
+- The three new models' details come from launch coverage, not from the
+  vendors' pages (out of this session's network) or a live call; see
+  `docs/PENDING.md`.
+
 ### 2026-12-05 — Provider review: cache routing, cache accounting, continuation
 
 The adapters were checked against the newest SDK releases (google-genai 3.7.0,

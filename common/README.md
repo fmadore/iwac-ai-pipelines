@@ -519,7 +519,7 @@ The `LLMConfig` class allows individual scripts to customize AI behavior without
 
 Every client also takes `request_timeout_seconds` (default 300 s, or the
 model's own `ModelOption.request_timeout_seconds` where the vendor advises
-more: 900 s for Gemini 4 Argon) and `sdk_max_retries`. Which effort a model actually receives is decided once, by
+more: 900 s for Gemini 4 Carbon and Neon) and `sdk_max_retries`. Which effort a model actually receives is decided once, by
 `llm_registry.resolve_reasoning_effort()`, for the clients and for the run
 record alike.
 
@@ -536,10 +536,12 @@ The provider supports these models via the `MODEL_REGISTRY`:
 | `gpt-5.6-luna` | OpenAI | `gpt-5.6-luna` | ChatGPT (GPT-5.6 Luna) | Kept for the sentiment panel and historical provenance; no alias resolves to it |
 | `gpt-6.1-terra` | OpenAI | `gpt-6.1-terra` | ChatGPT (GPT-6.1 Terra) | Mid tier, $1/$0.05/$5 per 1M; effort `none`…`max`; in the correction tier only (authority item 217965) |
 | `gpt-5.6-terra` | OpenAI | `gpt-5.6-terra` | ChatGPT (GPT-5.6 Terra) | Previous balanced tier, $2/$0.20/$12 per 1M |
-| `gpt-6.1-sol` | OpenAI | `gpt-6.1-sol` | ChatGPT (GPT-6.1 Sol) | Large tier, $2/$0.10/$10 per 1M; effort `low`…`max`; in the correction tier only (authority item 217964) |
+| `gpt-6.2-sol` | OpenAI | `gpt-6.2-sol` | ChatGPT (GPT-6.2 Sol) | Large tier, $2/$0.10/$10 per 1M ($4/$15 above 272K input tokens); effort `low`…`max`, no `none`; no flex tier; in the correction tier only, no authority item yet |
+| `gpt-6.2-astra` | OpenAI | `gpt-6.2-astra` | ChatGPT (GPT-6.2 Astra) | Most capable OpenAI tier, $8/$0.40/$40 per 1M; effort `low`…`max`, no `none`; no flex tier; in the correction tier only, no authority item yet |
+| `gpt-6.1-sol` | OpenAI | `gpt-6.1-sol` | ChatGPT (GPT-6.1 Sol) | Superseded by GPT-6.2 Sol; $2/$0.10/$10 per 1M; effort `low`…`max`; reachable by key and `gpt-6.1` (authority item 217964) |
 | `gpt-6-sol` | OpenAI | `gpt-6-sol` | ChatGPT (GPT-6 Sol) | Superseded by GPT-6.1 Sol; $2/$0.20/$10 per 1M (input 2x, output 1.5x above 272K input tokens) |
 | `gpt-5.6-sol` | OpenAI | `gpt-5.6-sol` | ChatGPT (GPT-5.6 Sol) | Previous flagship, $5/$0.50/$30 per 1M; reachable by its own key and `gpt-5.6` |
-| `gpt-6-astra` | OpenAI | `gpt-6-astra` | ChatGPT (GPT-6 Astra) | Most capable and most expensive OpenAI tier; in the correction tier only |
+| `gpt-6-astra` | OpenAI | `gpt-6-astra` | ChatGPT (GPT-6 Astra) | Superseded by GPT-6.2 Astra; reachable by key (authority item 217966) |
 | `gemini-3.8-flash` | Gemini | `gemini-3.8-flash` | Gemini 3.8 Flash | Version-pinned, `LOW`/`MEDIUM`/`HIGH` thinking only; $0.75/$3.75 per 1M until 2026-12-31, then $1.50/$7.50. **The Flash every tier offers** (authority item 195175) |
 | `gemini-3.7-flash` | Gemini | `gemini-3.7-flash` | Gemini 3.7 Flash | Deprecated: Google answers it with 3.8, so `check_served_model` refuses a run on it. Kept for the annotations written with item 111774; in no tier |
 | `gemini-flash` | Gemini | `gemini-flash-latest` | Gemini Flash | Rolling alias that moves with each Flash release; in no tier — use a pinned key unless the run stamps nothing |
@@ -549,8 +551,8 @@ The provider supports these models via the `MODEL_REGISTRY`:
 | `gemini-3.5-flash-lite` | Gemini | `gemini-3.5-flash-lite` | Gemini 3.5 Flash-Lite | Version-pinned; the generation-2 sentiment panel's Gemini seat |
 | `gemini-3.1-flash-lite` | Gemini | `gemini-3.1-flash-lite` | Gemini 3.1 Flash-Lite | Version-pinned |
 | `gemini-3.1-pro` | Gemini | `gemini-3.1-pro-preview` | Gemini 3.1 Pro | Kept for the annotations written with item 78536; in no tier |
-| `gemini-4-argon` | Gemini | `gemini-4-argon` | Gemini 4 Argon | Google's flagship since October 2026; `LOW`/`MEDIUM`/`HIGH` thinking only; $4/$20 per 1M; no free tier; 900 s request deadline. In the correction tier only |
 | `gemini-4-hydrogen` | Gemini | `gemini-4-hydrogen` | Gemini 4 Hydrogen | Gemini 4 fast tier; `LOW`/`MEDIUM`/`HIGH`/`XHIGH` thinking; $1.50/$7.50 per 1M. In the document and correction tiers (authority item 217961) |
+| `gemini-4-neon` | Gemini | `gemini-4-neon` | Gemini 4 Neon | Between Hydrogen and Carbon; `LOW`/`MEDIUM`/`HIGH`/`XHIGH` thinking (not yet probed live); $3/$15 per 1M; no free tier; 900 s request deadline. In the correction tier only, no authority item yet |
 | `gemini-4-carbon` | Gemini | `gemini-4-carbon` | Gemini 4 Carbon | Google's strongest model; `LOW`/`MEDIUM`/`HIGH` thinking only; $4/$20 per 1M; 900 s request deadline. **The quality choice** in the document and correction tiers (authority item 217963) |
 | `gemma-4` | Gemini | `gemma-4-31b-it` | Gemma 4 31B | Dense open-weights flagship, served on `GEMINI_API_KEY`; text + image only, `MINIMAL`/`HIGH` thinking only |
 | `gemma-4-openrouter` | OpenRouter | `google/gemma-4-31b-it` | Gemma 4 31B (OpenRouter) | The same weights through OpenRouter under `data_collection: deny`; the route NER, reference indexing and the sentiment panel use |
@@ -583,12 +585,15 @@ For convenience, these aliases are also supported:
 | `openai` | `gpt-6-luna` |
 | `luna` | `gpt-6-luna` |
 | `terra` | `gpt-6.1-terra` |
-| `sol` | `gpt-6.1-sol` |
+| `sol`, `gpt-6.2` | `gpt-6.2-sol` |
+| `astra` | `gpt-6.2-astra` |
+| `gpt-6.1` | `gpt-6.1-sol` |
 | `gpt-5.6` | `gpt-5.6-sol` |
 | `gemini` | `gemini-3.8-flash` |
 | `flash` | `gemini-3.8-flash` |
 | `gemini-3.8` | `gemini-3.8-flash` |
-| `argon`, `gemini-4` | `gemini-4-argon` |
+| `neon` | `gemini-4-neon` |
+| `argon`, `gemini-4`, `gemini-4-argon` | `gemini-4-carbon` (Argon was dropped; Google answers it with Carbon from 2026-12-15) |
 | `mistral` | `mistral-large-4` |
 | `ministral` | `ministral-14b` |
 | `qwen` | `qwen3.5-moe` |
@@ -842,7 +847,7 @@ would otherwise have broken OCR, HTR, audio, video and every text tier at once.
 | Gemini 3.8 Flash | `"low"`, `"medium"`, `"high"` | `"low"` | Fast processing, bulk tasks (verified live 2026-10-23) |
 | Gemini 4 Hydrogen | `"low"`, `"medium"`, `"high"`, `"xhigh"` | `"low"` | Fast Gemini 4 work (verified live 2026-11-14) |
 | Gemini 4 Carbon | `"low"`, `"medium"`, `"high"` | `"low"` | Hardest scans and handwriting, complex analysis (verified live 2026-11-14) |
-| Gemini 4 Argon | `"low"`, `"medium"`, `"high"` | `"low"` | Efficient top tier (verified live 2026-11-14) |
+| Gemini 4 Neon | `"low"`, `"medium"`, `"high"`, `"xhigh"` | `"low"` | Between Hydrogen and Carbon (from launch coverage; not yet probed live) |
 | Gemini 3.6 Flash / Flash-Lite | `"minimal"`, `"low"`, `"medium"`, `"high"` | `"minimal"` | Cheapest bulk work |
 | Gemma 4 31B | `"minimal"`, `"high"` | `"high"` | Open-weights alternative |
 
@@ -988,7 +993,7 @@ tier, so each one states every provider's knob and lets the clamps map it.
 | `AI_sentiment_analysis/01` | per panel member (`panel_reasoning()`) | | | `sdk_max_retries=0`; the pipeline owns retries |
 
 `"minimal"` is safe to write for models that dropped that rung: the clamp turns it
-into their shallowest (`"low"` on Gemini 3.8 Flash, Gemini 4 Argon and every Pro). A request can
+into their shallowest (`"low"` on Gemini 3.8 Flash, every Gemini 4 model and every Pro). A request can
 also be overridden for one call — `client.generate(system, user, config=LLMConfig(...))`
 merges field by field over the client's own configuration.
 
@@ -1026,7 +1031,7 @@ A: The Responses client never sends one — the GPT-5.6 and GPT-6 reasoning mode
 A: The checkpoint or `.artifact.json` beside the output records them, after clamping (`run_context.model_context`). For a live view, `configure_logging(logging.DEBUG)` (`common.log_redaction`) at the top of `main()` logs each request's parameters and every substitution a clamp makes.
 
 **Q: What model keys can I use with `--model`?**  
-A: Use registry keys like `gpt-6-luna`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-4-carbon`, `gemini-4-argon`, `mistral-large`, `ministral-14b`. Common aliases like `openai`, `luna`, `terra`, `sol`, `gemini`, `hydrogen`, `carbon`, `argon`, `mistral` also work, as do the retired `gpt-5-mini` / `gpt-5.1` keys.
+A: Use registry keys like `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, `mistral-large`, `ministral-14b`. Common aliases like `openai`, `luna`, `terra`, `sol`, `astra`, `gemini`, `hydrogen`, `neon`, `carbon`, `mistral` also work, as do the retired `gpt-5-mini` / `gpt-5.1` keys.
 
 **Q: How do I restrict which models a pipeline can use?**  
 A: Pass a tier as `allowed_keys`, so retiring a model stays a one-line change in `llm_registry`:

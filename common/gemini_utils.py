@@ -64,7 +64,7 @@ def multimodal_timeout_for(model: Optional[str]) -> float:
 
     ``model`` is a registry key or an API id. The registry's own
     ``request_timeout_seconds`` wins when it is longer than the multimodal
-    default: Gemini 4 Argon and Carbon need 900 s on hard pages.
+    default: Gemini 4 Carbon needs 900 s on hard pages.
     """
     if model:
         for key, option in MODEL_REGISTRY.items():

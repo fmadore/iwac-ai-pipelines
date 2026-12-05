@@ -56,12 +56,13 @@ python 02_correct_alto_xml.py --model gemini-3.8-flash
 | Model | Speed | Best For |
 |-------|-------|----------|
 | `gemini-3.8-flash` | Fast | Bulk processing; spends more tokens by design |
-| `gemini-4-argon` | Slow | Efficient top tier; $4/$20 per 1M |
 | `gemini-4-hydrogen` | Fast | Gemini 4 fast tier; $1.50/$7.50 per 1M |
+| `gemini-4-neon` | Medium | Gemini 4 between Hydrogen and Carbon; $3/$15 per 1M |
 | `gemini-4-carbon` | Slowest | Google's strongest model, for complex documents; $4/$20 per 1M |
 | `gpt-6-luna` | Fast | General use |
-| `gpt-6.1-terra` | Medium | Half GPT-6.1 Sol's price |
-| `gpt-6.1-sol` | Slower | Higher quality |
+| `gpt-6.1-terra` | Medium | Half GPT-6.2 Sol's price |
+| `gpt-6.2-sol` | Slower | Higher quality |
+| `gpt-6.2-astra` | Slowest | OpenAI's most capable tier; $8/$40 per 1M |
 | `mistral-large` | Medium | European languages |
 | `ministral-14b` | Fast | Budget option |
 | `mistral-small` | Fast | Hybrid reasoning, between the two above |

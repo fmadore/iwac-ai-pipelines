@@ -8,13 +8,14 @@ Last reviewed 2026-12-05.
 
 ## Models from Kalamu: compare, then promote
 
-Gemini 4 Argon, GPT-6.1 Sol and Terra, GPT-6 Astra,
-Mistral Large 4, GLM 5.3 and 5.3 Flash and DeepSeek V4.1 Flash (all three on
-Mistral), and Claude Opus 5.5 and Fable 5.2 are registered, called live
-(2026-11-14) and have authority items, but sit only in `TEXT_FULL_MODELS`.
-Gemini 4 Hydrogen and Carbon also sit in `DOCUMENT_MODELS` and the audio,
-video and issue-extraction menus. GPT-6
-Sol is superseded by 6.1 Sol and needs no item. Closes when each has been
+GPT-6.1 Terra, Mistral Large 4, GLM 5.3 and 5.3 Flash and DeepSeek V4.1 Flash
+(all three on Mistral), and Claude Opus 5.5 and Fable 5.2 are registered,
+called live (2026-11-14) and have authority items, but sit only in
+`TEXT_FULL_MODELS`. Gemini 4 Hydrogen and Carbon also sit in
+`DOCUMENT_MODELS` and the audio, video and issue-extraction menus. GPT-6 Sol
+is superseded by 6.1 Sol and needs no item; GPT-6.1 Sol and GPT-6 Astra left
+the tier for GPT-6.2 on 2026-12-05 but keep theirs. Gemini 4 Argon was
+dropped on 2026-12-05. Closes when each has been
 compared on real material and placed
 ([issue #20](https://github.com/fmadore/iwac-ai-pipelines/issues/20)):
 
@@ -27,17 +28,26 @@ compared on real material and placed
   with Gemini 3.5 Transcribe on the Hausa and French recordings before a bulk
   run.
 
-## Released since the last catalog review, not registered
+## Gemini 4 Neon and GPT-6.2: probe, then authority items
 
-Found in the 2026-12-05 provider review; none has been probed live or has an
-authority item. Register one only after both, and say where it goes:
+Registered 2026-12-05 in `TEXT_FULL_MODELS` only. Their ids, ladders and
+prices come from launch coverage of the vendors' pages, which this session
+could not reach; nothing has called them from this repo. Closes when:
 
-- **Gemini 4 Neon.** Thinking levels and caching as reported by third parties
-  only (implicit caching, `low`…`xhigh`). Probe with the Gemini 4 checks of
-  2026-11-14 before trusting either.
-- **GPT-6.2 Astra and Sol.** No `none` effort, and no `flex` tier on 6.2 or any
-  later OpenAI model: `AI_summary/02 --service-tier flex` only works while it
-  pins an earlier model.
+1. **Probe each live.** Neon with the Gemini 4 checks of 2026-11-14 (MINIMAL a
+   400, XHIGH accepted, `model_version` naming `gemini-4-neon`, latency
+   against the 900 s deadline). GPT-6.2 Sol and Astra with one request per
+   effort level, `none` included to confirm the 400. Correct the registry
+   where the answer differs.
+2. **Create their authority items** (class 244, template 3, item set 267) and
+   add them to `AI_MODEL_ITEMS`, if Neon is to join `DOCUMENT_MODELS` and the
+   audio, video and issue menus, or either GPT-6.2 model a stamping tier.
+3. **Argon's item 217962** is in `RETIRED_AI_MODEL_ITEM_IDS`. Decide whether
+   the Omeka record should say so (Google answers the id with Carbon from
+   2026-12-15).
+
+GPT-6.2 has no `flex` tier, nor will later OpenAI models:
+`AI_summary/02 --service-tier flex` works only while it pins an earlier model.
 
 ## Cache routing keys: confirm on a live run
 
