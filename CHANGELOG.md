@@ -31,6 +31,11 @@ the changelog tells stories.
 - The three new models' details come from launch coverage, not from the
   vendors' pages (out of this session's network) or a live call; see
   `docs/PENDING.md`.
+- Docs follow: the model, alias and thinking-level tables in the READMEs, the
+  OCR-correction menus, and the audio and video READMEs, which said Gemini 4
+  stops at its per-request cap (the SDK continues). CLAUDE.md gains two
+  rules: retire a re-routed model by aliasing it to the model that answers,
+  and keep the system prompt byte-identical because it is the cache prefix.
 
 ### 2026-12-05 — Provider review: cache routing, cache accounting, continuation
 

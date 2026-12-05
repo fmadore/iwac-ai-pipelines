@@ -143,7 +143,20 @@ purpose: OCR correction writes no annotation of its own.
 `llm_registry.check_served_model()` compares the two on every Gemini response —
 `build_gemini_client()` wraps `generate_content` with it and the text adapter
 calls it — and raises `ServedModelMismatchError`, a `QuotaExhaustedError`, so
-the run stops and keeps what it saved. Never catch it to carry on.
+the run stops and keeps what it saved. Never catch it to carry on. When a
+vendor announces such a re-route (Gemini 4 Argon → Carbon on 2026-12-15),
+drop the key and alias its names to the model that will answer, so a saved
+command still runs and records the truth; move its authority item to
+`RETIRED_AI_MODEL_ITEM_IDS`.
+
+**The system prompt is the cache prefix; keep it byte-identical.** Every
+client caches the shared system prompt and nothing after it: OpenAI through an
+explicit breakpoint plus `prompt_cache_key`, Anthropic through `cache_control`
+on the system block, Mistral through `prompt_cache_key`, Gemini and OpenRouter
+backends implicitly. All of it hinges on every request of a run sending the
+same bytes there, so per-item data (a title, a date, an ID) goes in the user
+prompt, never the system prompt. OpenRouter gets no `prompt_cache_key`:
+`require_parameters` would route only to backends that accept it.
 
 **OpenRouter models carry a routing policy, not just a key.** Every request is
 pinned to `data_collection: "deny"` and `require_parameters` via

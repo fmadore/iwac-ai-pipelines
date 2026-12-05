@@ -519,7 +519,8 @@ The `LLMConfig` class allows individual scripts to customize AI behavior without
 
 Every client also takes `request_timeout_seconds` (default 300 s, or the
 model's own `ModelOption.request_timeout_seconds` where the vendor advises
-more: 900 s for Gemini 4 Carbon and Neon) and `sdk_max_retries`. Which effort a model actually receives is decided once, by
+more: 900 s for Gemini 4 Carbon and Neon) and `sdk_max_retries`. Which effort a
+model actually receives is decided once, by
 `llm_registry.resolve_reasoning_effort()`, for the clients and for the run
 record alike.
 
@@ -742,8 +743,8 @@ same request is declined again on the same model; another model may answer it.
 
 Every client keeps `client.usage` (`UsageTotals`): requests, input/output
 tokens, cached input, input written to the prompt cache (OpenAI and Claude bill
-it at 1.25x; OpenRouter reports it for every backend) and reasoning tokens where the provider reports them, and cost
-where the provider states it (OpenRouter's `usage.cost`; elsewhere `None`
+it at 1.25x; OpenRouter reports it for every backend), reasoning tokens where the
+provider reports them, and cost where the provider states it (OpenRouter's `usage.cost`; elsewhere `None`
 rather than a guess from a rate card). `usage.summary()` is one line for a run
 summary, which NER, summarization and reference enrichment print.
 

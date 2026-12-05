@@ -46,7 +46,7 @@ MP4, MPEG, MOV, AVI, FLV, MPG, WebM, WMV, 3GPP
 | Model | Speed | Quality | Best For |
 |-------|-------|---------|----------|
 | `gemini-4-carbon` (default) | Slower | Highest | Detailed transcription, complex scenes |
-| `gemini-4-hydrogen` | Fast | Gemini 4 fast tier | Summaries, longer transcripts (64K tokens per request, Carbon 32K) |
+| `gemini-4-hydrogen` | Fast | Gemini 4 fast tier | Summaries, longer transcripts: 64K tokens per request against Carbon's 32K, so fewer follow-up requests |
 | `gemini-3.8-flash` | Faster | Good | Summaries, shorter videos; spends more tokens by design |
 
 ## Output Format

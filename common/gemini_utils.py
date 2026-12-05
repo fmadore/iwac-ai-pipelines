@@ -294,8 +294,9 @@ def finish_reason_name(finish_reason) -> str:
     itself (``automatic_continuation``, on by default in every release the
     dependency bounds allow) and returns the merged response. A
     ``CONTINUATION`` that still reaches a caller came without a token, so the
-    text is cut off and every caller salvages and marks it as such. Each hop is a separate billed request under the same
-    per-request deadline, and none goes through the rate limiter.
+    text is cut off and every caller salvages and marks it as such. Each hop
+    is a separate billed request under the same per-request deadline, and
+    none goes through the rate limiter.
     """
     if finish_reason is None:
         return "UNKNOWN"
