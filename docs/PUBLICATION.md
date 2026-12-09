@@ -29,9 +29,9 @@ validation; install constraints with `pip install -c <constraints.txt> -e ".[dev
 on a compatible platform.
 
 CI covers Ubuntu with Python 3.11 and 3.13 and Windows with Python 3.13. It checks
-lint, behavioral tests, local documentation links and heading anchors,
+lint, behavioural tests, local documentation links and heading anchors,
 citation/package metadata agreement, the offline example, and wheel construction. Passing mocked tests demonstrates pipeline
-behavior, not scientific accuracy or live provider availability.
+behaviour, not scientific accuracy or live provider availability.
 
 ## Artifact migration
 
@@ -44,7 +44,7 @@ hash and the generation checkpoint's completed entries.
 The OCR, publication-text, summary and magazine upload steps derive their model
 from the artifact and reject a conflicting `--model`. Split mixed-model runs into
 separate input folders. The correction uploader validates its artifacts but
-retains the archive's original OCR annotation.
+retains the collection's original OCR annotation.
 
 For old files, prefer regenerating. If manual review establishes their provenance,
 use the uploader's `--legacy-import` option and explicitly provide `--model`

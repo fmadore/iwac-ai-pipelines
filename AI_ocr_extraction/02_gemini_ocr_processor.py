@@ -24,8 +24,9 @@ Requirements:
 Model Selection (``DOCUMENT_MODELS``):
     * Gemini 3.8 Flash — fast, cost-effective
     * Gemini 4 Hydrogen — Gemini 4 fast tier
+    * Gemini 4 Neon — between Hydrogen and Carbon
     * Gemini 4 Carbon — Gemini 4 strongest model, for complex layouts and poor scans
-    All three run at LOW thinking, the shallowest rung each has.
+    All four run at LOW thinking, the shallowest rung each has.
     * Claude Sonnet 5.5 — Anthropic API, uses LOW effort (its lowest)
 
 Advantages over image-based approach:

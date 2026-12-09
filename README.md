@@ -20,7 +20,7 @@ Python workflows for processing the [Islam West Africa Collection](https://islam
 |---------------|-----------|
 | OCR extraction, HTR, publication extraction | Extract text from PDFs and images, printed or handwritten, in the cloud or offline |
 | Audio, video and YouTube transcription | Transcribe with speakers and timestamps, in the cloud or offline with Whisper; YouTube from its link |
-| Summarization, NER, sentiment analysis | Analyse texts with ready-made or user-defined fields |
+| Summarisation, NER, sentiment analysis | Analyse texts with ready-made or user-defined fields |
 | Magazine article extraction | Detailed table of contents of an issue, each article an item of its own |
 | OCR correction | Correct existing text page by page, every change shown against the original |
 
@@ -32,22 +32,23 @@ reconciliation and authority curation remain specific to this repository.
 
 The [Islam West Africa Collection](https://islam.zmo.de/s/westafrica/) is an open-access digital database documenting Islam and Muslim communities in Benin, Burkina Faso, Côte d'Ivoire, Niger, Nigeria, and Togo since the 1960s. It was created by [Frédérick Madore](https://www.frederickmadore.com/) and is hosted at the Leibniz-Zentrum Moderner Orient (ZMO) in Berlin. The collection grows continuously; research reports should state a dated source snapshot and distinguish documents from authority records when reporting counts.
 
-At this scale, traditional manual processing—metadata tagging, OCR correction, entity identification—is no longer viable. These pipelines use LLMs from Google, OpenAI, Mistral and Anthropic, plus open-weights models (Qwen, DeepSeek, Gemma) reached through OpenRouter or served from your own GPU, to automate labor-intensive tasks that would otherwise leave much of the corpus inaccessible.
+At this scale, traditional manual processing — metadata tagging, OCR correction, entity identification — is no longer viable. These pipelines use LLMs from Google, OpenAI, Mistral and Anthropic, plus open-weights models (Qwen, DeepSeek, Gemma) reached through OpenRouter or served from your own GPU, to automate labour-intensive tasks that would otherwise leave much of the corpus inaccessible.
 
 ## What These Tools Do
 
 | Pipeline | Directory | Purpose |
 |----------|-----------|---------|
 | **OCR Extraction** | [`AI_ocr_extraction/`](AI_ocr_extraction/README.md) | Extract text from PDF scans using Gemini or Claude vision, or Mistral Document AI |
+| **Multiview OCR** | [`AI_ocr_multiview/`](AI_ocr_multiview/README.md) | One text from an article photographed in overlapping views (binding-hidden margins), from a Zotero collection |
 | **OCR Correction** | [`AI_ocr_correction/`](AI_ocr_correction/README.md) | Fix errors in machine-generated text, including ALTO XML with coordinate preservation |
 | **Handwritten Text Recognition** | [`AI_htr_extraction/`](AI_htr_extraction/README.md) | Read manuscripts in French, Arabic, or mixed languages |
 | **Publication Extraction** | [`AI_publication_extraction/`](AI_publication_extraction/README.md) | Structured OCR for journal articles, chapters, books and theses: footnotes and bibliography separated from the body, citations extracted |
-| **Summarization** | [`AI_summary/`](AI_summary/README.md) | Generate bilingual French/English summaries for document discovery |
-| **Named Entity Recognition** | [`AI_NER/`](AI_NER/README.md) | Extract people, places, organizations with authority reconciliation |
+| **Summarisation** | [`AI_summary/`](AI_summary/README.md) | Generate bilingual French/English summaries for document discovery |
+| **Named Entity Recognition** | [`AI_NER/`](AI_NER/README.md) | Extract people, places, and organisations with authority reconciliation |
 | **Reference Indexing** | [`AI_reference_indexing/`](AI_reference_indexing/README.md) | Assign controlled subject and spatial keywords to scholarly references, with authority reconciliation and per-link model provenance |
-| **Magazine Article Extraction** | [`AI_summary_issue/`](AI_summary_issue/README.md) | Index individual articles within digitized periodicals |
-| **Audio Transcription** | [`AI_audio_summary/`](AI_audio_summary/README.md) | Transcribe interviews and oral histories using Gemini 3.5 Transcribe (word timestamps + diarization), Gemini, or Voxtral |
-| **Video Processing** | [`AI_video_summary/`](AI_video_summary/README.md) | Summarize or transcribe video with visual descriptions |
+| **Magazine Article Extraction** | [`AI_summary_issue/`](AI_summary_issue/README.md) | Index individual articles within digitised periodicals |
+| **Audio Transcription** | [`AI_audio_summary/`](AI_audio_summary/README.md) | Transcribe interviews and oral histories using Gemini 3.5 Transcribe (word timestamps + diarisation), Gemini, or Voxtral |
+| **Video Processing** | [`AI_video_summary/`](AI_video_summary/README.md) | Summarise or transcribe video with visual descriptions |
 | **YouTube Transcription** | [`AI_youtube_transcription/`](AI_youtube_transcription/README.md) | Transcribe YouTube-hosted items from their URLs — no download — detecting the spoken languages and correcting the catalogue record from them |
 | **Sentiment Analysis** | [`AI_sentiment_analysis/`](AI_sentiment_analysis/README.md) | Evaluate centrality, subjectivity, and polarity of Islam/Muslim representations with a six-model panel |
 | **Authority Curation** | [`AI_authority_curation/`](AI_authority_curation/README.md) | Draft descriptions, propose person roles and find duplicates among authority records; agent-assisted, every write approved by the curator |
@@ -67,7 +68,7 @@ These tools are research aids, not replacements for scholarly judgment. Users sh
 
 **Hallucinations.** Unlike traditional OCR, which signals failure through garbled text, AI-generated errors appear as fluent prose. The cognitive burden shifts from fixing visible mistakes to detecting hidden ones. Original documents are preserved alongside AI outputs for verification.
 
-**Non-determinism.** Running the same text through a model twice may yield different results, complicating reproducibility.
+**Non-determinism.** Running the same text through a model twice may yield different results, which complicates reproducibility.
 
 **The human in the loop.** Effective use of these tools requires domain expertise. Prior familiarity with the source material is necessary to audit AI outputs and distinguish genuine insight from plausible-sounding error.
 
@@ -96,7 +97,7 @@ ruff check .
 To see a pipeline's handoff without credentials, a model call or an Omeka
 instance, run the [offline example](examples/README.md). It builds synthetic
 inputs, commits and validates an output artifact, and previews a write against a
-fake archive:
+fake Omeka instance:
 
 ```bash
 python -X utf8 examples/offline_workflow.py --output-dir .cache/example
@@ -178,7 +179,7 @@ preserves the original OCR annotation; it records correction provenance in its
 local artifact manifest. Citation and detected-language writes have their own
 contracts, described in the pipeline documentation.
 
-OCR, summaries, publication text, corrected text and magazine indexes now have
+OCR, summaries, publication text, corrected text and magazine indexes carry
 hash-validated artifact sidecars. Incomplete OCR is salvaged in `partial/` and
 cannot be uploaded through the normal path. Existing output from older releases
 must be regenerated or explicitly imported with `--legacy-import` after review;
@@ -197,13 +198,13 @@ python 01_NER_AI.py --item-set-id 123 --model gemini-3.8-flash
 | Provider | Key | Notes |
 |----------|-----|-------|
 | OpenAI | `gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.2-sol`, `gpt-6.2-astra` | Text pipelines only. GPT-6 Luna (default for summaries and citation extraction); GPT-6.1 Terra and GPT-6.2 Sol and Astra in OCR correction only for now. GPT-6.1 Sol and GPT-6 Astra, which 6.2 supersedes, stay reachable by key. The GPT-5.6 entries stay in the registry for the sentiment panel, which runs `gpt-5.6-luna`, and for older annotations; no pipeline offers them through `--model`. Legacy `gpt-5-mini` / `gpt-5.1` keys resolve to GPT-6 Luna / GPT-6 Sol. |
-| Gemini | `gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon` | Text and multimodal. Gemini 4 Carbon (strongest) and Hydrogen (fast tier) replace Pro in OCR, HTR, audio, video, issue extraction and OCR correction; with 3.8 Flash they are the pinned keys that write steps can annotate (3.7 Flash is now answered by 3.8 and offered nowhere). Pro is offered nowhere: `gemini-3.1-pro` stays registered only for the annotations its runs left. Gemini 4 Neon is offered only in OCR correction until it has an authority item. Gemini 4 Argon was dropped: Google answers it with Carbon from 2026-12-15, and `argon` now resolves to Carbon. YouTube transcription also offers `gemini-3.5-flash-lite`; audio transcription also offers the rolling `gemini-flash-lite-latest` for runs that do not go to Omeka. |
-| Gemini (speech) | `gemini-3.5-transcribe` | Dedicated speech-to-text via the Interactions API, not the model registry: word-level timestamps and speaker diarization, 82 locales including Hausa but none of Mooré, Dioula, Ewé, Kabyè or Dendi. Takes no prompt. Used by `AI_audio_summary/02c`. |
+| Gemini | `gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon` | Text and multimodal. Gemini 4 Carbon (strongest) and Hydrogen (fast tier) replace Pro in OCR, HTR, audio, video, issue extraction and OCR correction; with 3.8 Flash and Neon they are the pinned keys that write steps can annotate (3.7 Flash is now answered by 3.8 and offered nowhere). Pro is offered nowhere: `gemini-3.1-pro` stays registered only for the annotations its runs left. Gemini 4 Neon (authority item 242451) is offered in OCR, HTR, multiview OCR and OCR correction; the audio, video and issue menus do not offer it yet. Gemini 4 Argon was dropped: Google answers it with Carbon from 2026-12-15, and `argon` now resolves to Carbon. YouTube transcription also offers `gemini-3.5-flash-lite`; audio transcription also offers the rolling `gemini-flash-lite-latest` for runs that do not go to Omeka. |
+| Gemini (speech) | `gemini-3.5-transcribe` | Dedicated speech-to-text via the Interactions API, not the model registry: word-level timestamps and speaker diarisation, 82 locales including Hausa but none of Mooré, Dioula, Ewé, Kabyè or Dendi. Takes no prompt. Used by `AI_audio_summary/02c`. |
 | Gemma | `gemma-4-openrouter` | Google Gemma 4 31B open weights, reached through OpenRouter. Offered by NER and reference indexing, and a sentiment panel member. Two reasoning levels, `minimal` and `high`. The registry's Gemini-API route (`gemma-4`) is in no pipeline menu: Google serves Gemma there only on a free tier whose content it uses. |
 | Mistral | `mistral-small` (text), `mistral-large-4`, `ministral-14b` (OCR correction only) | Small 4 reasons at `none` or `high` only. Large 4, and the GLM 5.3 and DeepSeek V4.1 Flash models Mistral hosts (keys ending `-mistral`), are offered in OCR correction only until they have been compared on real material; Ministral 14B has no authority item, so only OCR correction, which stamps no model, offers it. Pinned `mistral-ocr-4-1` for OCR; Voxtral Small Transcribe 3 (default), Mini Transcribe 3 and `voxtral-mini-2602` for audio. |
-| OpenRouter | `deepseek-v4-flash-0731` (default), Qwen and legacy/quality options | DeepSeek V4 Flash 0731 is the shared text default (`DEFAULT_TEXT_MODEL_KEY`), used by NER, OCR correction and magazine consolidation. Summarization and publication citation extraction default to `gpt-6-luna` for throughput. It is text-only: PDF/image/audio/video extraction still uses the modality-specific Gemini, Mistral, or Voxtral APIs. Requests go only to providers that, by OpenRouter's account, do not collect user data (`data_collection: "deny"`); `OPENROUTER_ZDR=1` narrows that to endpoints with a formal zero-data-retention policy. |
+| OpenRouter | `deepseek-v4-flash-0731` (default), Qwen and legacy/quality options | DeepSeek V4 Flash 0731 is the shared text default (`DEFAULT_TEXT_MODEL_KEY`), used by NER, OCR correction and magazine consolidation. Summarisation and publication citation extraction default to `gpt-6-luna` for throughput. It is text-only: PDF/image/audio/video extraction still uses the modality-specific Gemini, Mistral, or Voxtral APIs. Requests go only to providers that, by OpenRouter's account, do not collect user data (`data_collection: "deny"`); `OPENROUTER_ZDR=1` narrows that to endpoints with a formal zero-data-retention policy. |
 | Anthropic | `claude-haiku-5-5`, `claude-sonnet-5-5`, `claude-opus-5-5`, `claude-fable-5-2` | Haiku 5.5 is offered by NER and reference indexing and is a sentiment panel member. Sonnet 5.5 is the one Claude model in the document tier: a second reading for OCR and HTR, and the `sonnet` profile of magazine extraction. Opus 5.5 and Fable 5.2 are offered in OCR correction only. The system prompt is cached on every request. |
-| Self-hosted | `qwen3.8-27b-selfhosted` | Any OpenAI-compatible endpoint you run yourself — vLLM on a GPU cluster, or llama.cpp / LM Studio / TGI locally. Text pipelines only. The address comes from `SELFHOSTED_LLM_BASE_URL`, so no model here is tied to one machine; a model on this route is simply reported as unavailable when the variable is unset. See [`serving/`](serving/README.md). |
+| Self-hosted | `qwen3.8-27b-selfhosted` | Any OpenAI-compatible endpoint you run yourself — vLLM on a GPU cluster, or llama.cpp / LM Studio / TGI locally. Text pipelines only. The address comes from `SELFHOSTED_LLM_BASE_URL`, so no model here is tied to one machine; a model on this route is reported as unavailable when the variable is unset. See [`serving/`](serving/README.md). |
 
 `deepseek-v4-flash-0731` is pinned to the dated OpenRouter slug
 `deepseek/deepseek-v4-flash-0731`; the generic aliases `deepseek` and
@@ -219,10 +220,10 @@ These tools were built for IWAC but can be modified for other collections:
 
 - **Prompts** are stored as `.md` files in each pipeline directory and can be edited for different contexts, languages, or document types
 - **Pipelines** are modular and can be used independently
-- **Shared utilities** (`common/`) centralize Omeka S API access (`omeka_client.py`), the model catalog (`llm_registry.py`), provider adapters (`llm_provider.py`), durable checkpoints (`checkpoint.py`), the page-by-page Gemini PDF loop (`gemini_page_processor.py`), and idempotent text/resource-link writes (`omeka_text_updater.py`, `omeka_link_updater.py`) — so a pipeline is mostly its prompts and its choice of model
+- **Shared utilities** (`common/`) centralise Omeka S API access (`omeka_client.py`), the model catalogue (`llm_registry.py`), provider adapters (`llm_provider.py`), durable checkpoints (`checkpoint.py`), the page-by-page Gemini PDF loop (`gemini_page_processor.py`), and idempotent text/resource-link writes (`omeka_text_updater.py`, `omeka_link_updater.py`) — so a pipeline is mostly its prompts and its choice of model
 - **Serving** (`serving/`) is written to be site-agnostic: every cluster-specific value is an environment override, so pointing it at your own hardware — or at any OpenAI-compatible endpoint you already run — means editing one file of defaults, not the pipelines
 
-The approach assumes you have digitized materials and need to make them searchable. It is designed for institutions and researchers managing substantial digital collections with limited resources.
+The approach assumes you have digitised materials and need to make them searchable. It is designed for institutions and researchers managing substantial digital collections with limited resources.
 
 ## Documentation
 
@@ -251,9 +252,9 @@ what is recorded is which model produced each stored value.
 - **Prompts and settings.** Prompts are the `.md` files in each pipeline
   directory. A run's model, reasoning level and prompt hash are stored in the
   checkpoint and the `.artifact.json` sidecar beside its output.
-- **Provenance in the archive.** Model-written text and links carry an
+- **Provenance in the collection.** Model-written text and links carry an
   annotation naming the model (`iwac:ocrModel`, `iwac:summaryModel`,
-  `iwac:transcriptionModel`, `iwac:nerModel`), so a reader of the archive can
+  `iwac:transcriptionModel`, `iwac:nerModel`), so a reader of the collection can
   tell machine output from catalogued data and trace it to a model.
 - **Tests.** The suite mocks every provider and Omeka. It demonstrates that the
   pipelines resume, refuse and write as documented; it says nothing about OCR
@@ -296,7 +297,3 @@ reasoning-depth probe of 16 August 2026 and the full-corpus sentiment pass of
 ## License
 
 [MIT](LICENSE).
-
----
-
-These workflows represent one approach to managing digital abundance in under-resourced archival contexts. They do not solve the fundamental challenges of algorithmic opacity or Western-centric bias in AI systems, but they offer a documented, auditable method for processing materials that would otherwise remain inaccessible.

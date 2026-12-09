@@ -4,7 +4,7 @@ Transcribe handwritten manuscripts in French, Arabic, or other languages using G
 
 ## Why This Tool?
 
-Handwritten documents—letters, manuscripts, field notes—are often the most valuable and least accessible items in an archive. Traditional OCR fails on handwriting. AI vision models can read diverse handwriting styles, recognize multiple scripts, and handle mixed-language documents.
+Handwritten documents — letters, manuscripts, and field notes — are often the least accessible items in an archive, because traditional OCR fails on handwriting. AI vision models can read varied handwriting styles, recognise multiple scripts, and handle mixed-language documents.
 
 ## How It Works
 
@@ -12,7 +12,7 @@ Handwritten documents—letters, manuscripts, field notes—are often the most v
 PDF scans → Page-by-page PDF processing → AI transcription → Text output
 ```
 
-The script extracts individual pages from each PDF and sends them directly to Gemini's vision model with language-specific instructions, outputting the transcribed text. No image conversion is needed.
+The script extracts individual pages from each PDF and sends them directly to Gemini or Claude with language-specific instructions, saving the transcribed text. No image conversion is needed.
 
 ## Quick Start
 
@@ -24,7 +24,7 @@ The script extracts individual pages from each PDF and sends them directly to Ge
    python gemini_htr_processor.py --model gemini-4-carbon --language arabic --rpm 5
    ```
 3. Select language mode (French, Arabic, or Multilingual)
-4. Select model (Gemini 3.8 Flash, Gemini 4 Hydrogen or Carbon, or Claude Sonnet 5.5)
+4. Select model (Gemini 3.8 Flash, Gemini 4 Hydrogen, Neon or Carbon, or Claude Sonnet 5.5)
 5. Find transcriptions in `OCR_Results/`
 
 Pages are always sent at `HIGH` media resolution, the most a PDF page accepts
@@ -52,14 +52,15 @@ any OCR output from another model out of `OCR_Results/` first.
 | **Arabic** | Right-to-left | Arabic manuscripts, traditional orthography |
 | **Multilingual** | Auto-detected | Mixed scripts, other languages |
 
-Each mode uses a specialized prompt (`htr_system_prompt_*.md`) with language-specific rules.
+Each mode uses a specialised prompt (`htr_system_prompt_*.md`) with language-specific rules.
 
 ## Supported Models
 
 | Model | Speed | Accuracy | Best For |
 |-------|-------|----------|----------|
-| Gemini 3.8 Flash | Faster | Good | Clear handwriting, bulk processing |
+| `gemini-3.8-flash` | Faster | Good | Clear handwriting, bulk processing |
 | `gemini-4-hydrogen` | Fast | Gemini 4 fast tier | Bulk processing; reports more unjustified refusals than 3.8 Flash on multimodal prompts |
+| `gemini-4-neon` | Medium | Between Hydrogen and Carbon | Not yet benchmarked on handwriting |
 | `gemini-4-carbon` | Slower | Highest | Difficult scripts, faded ink |
 | `claude-sonnet-5-5` | Medium | Not yet benchmarked on handwriting | A second reading; needs `ANTHROPIC_API_KEY` |
 
@@ -104,7 +105,7 @@ ANTHROPIC_API_KEY=your_key   # only for claude-sonnet-5-5
 
 ## Customization
 
-Edit the prompt files to adjust transcription behavior:
+Edit the prompt files to adjust transcription behaviour:
 - `htr_system_prompt_french.md` — French de-hyphenation, spacing rules
 - `htr_system_prompt_arabic.md` — Right-to-left handling, ligatures
 - `htr_system_prompt_multilingual.md` — Auto-detection protocol

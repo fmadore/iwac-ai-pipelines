@@ -342,11 +342,9 @@ MODEL_REGISTRY: Dict[str, ModelOption] = {
     ),
     # Gemini 4 Neon (GA 2026-11-18), Google's suggested replacement for Argon:
     # between Hydrogen and Carbon in price, default HIGH thinking upstream.
-    # Id, ladder and rates from launch coverage of Google's model page, read
-    # 2026-12-05 and not yet probed from this repo: run the 2026-11-14 checks
-    # (MINIMAL a 400? XHIGH accepted? ``model_version``) before a bulk run.
-    # No free tier. Carbon's deadline until its latency is measured. No
-    # authority item, so correction tier only.
+    # Probed live 2026-12-08: MINIMAL a 400; LOW, MEDIUM, HIGH and XHIGH
+    # accepted; ``model_version`` names ``gemini-4-neon``. Authority item
+    # 242451. No free tier. Carbon's deadline until its latency is measured.
     "gemini-4-neon": ModelOption(
         "gemini-4-neon", PROVIDER_GEMINI, GEMINI_4_NEON,
         "Gemini 4 Neon",
@@ -719,9 +717,11 @@ TEXT_FULL_MODELS: List[str] = [
 ]
 # Every Gemini entry is pinned, because this is the tier OCR and HTR pick from
 # and their step 03 stamps ``iwac:ocrModel``. Gemini 4 Carbon is the quality
-# choice and Hydrogen the fast one; Pro is no longer offered anywhere, though
+# choice, Hydrogen the fast one and Neon between them; Pro is no longer offered anywhere, though
 # ``gemini-3.1-pro`` stays registered for the annotations its runs left.
-GEMINI_DOCUMENT_MODELS: List[str] = ["gemini-3.8-flash", "gemini-4-hydrogen", "gemini-4-carbon"]
+GEMINI_DOCUMENT_MODELS: List[str] = [
+    "gemini-3.8-flash", "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon",
+]
 # What OCR and HTR offer: the Gemini models plus Claude Sonnet 5.5, which reads
 # the same single-page PDFs through ``common/claude_page_processor.py``. Step 03
 # stamps whichever ran, so every key needs an authority item like the tiers above.

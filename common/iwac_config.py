@@ -218,6 +218,8 @@ AI_MODEL_ITEMS: Dict[str, Dict] = {
     # Voxtral keys are ``02b``'s API ids, which ``03``'s header lookup expects.
     "gemini-4-hydrogen": {"item_id": 217961, "display_title": "Gemini 4 Hydrogen"},
     "gemini-4-carbon": {"item_id": 217963, "display_title": "Gemini 4 Carbon"},
+    # Created 2026-12-08, when Neon joined the document tier.
+    "gemini-4-neon": {"item_id": 242451, "display_title": "Gemini 4 Neon"},
     "gpt-6.1-sol": {"item_id": 217964, "display_title": "GPT-6.1 Sol"},
     "gpt-6.1-terra": {"item_id": 217965, "display_title": "GPT-6.1 Terra"},
     "gpt-6-astra": {"item_id": 217966, "display_title": "GPT-6 Astra"},

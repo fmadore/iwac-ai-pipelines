@@ -1,10 +1,10 @@
 # OCR Extraction
 
-Extract text from PDF scans using AI-powered document processing with Gemini or Mistral.
+Extract text from PDF scans using Gemini, Claude, or Mistral Document AI.
 
 ## Why This Tool?
 
-Traditional OCR tools struggle with historical documents, poor scan quality, and complex layouts like newspaper columns. AI vision models understand document structure and can handle French typography rules, de-hyphenation, and reading order—producing research-grade text from challenging sources.
+Traditional OCR tools struggle with historical documents, poor scan quality, and complex layouts like newspaper columns. AI vision models handle document structure, French typography, de-hyphenation, and column reading order on scans where traditional OCR breaks down.
 
 ## How It Works
 
@@ -61,9 +61,10 @@ python 02_mistral_ocr_processor.py --rpm 30 # space requests to 30/minute
 |-------|-------|---------|------|-------|
 | Gemini 3.8 Flash (`gemini-3.8-flash`) | Fast | Good | Low | Recommended for most documents |
 | Gemini 4 Hydrogen (`gemini-4-hydrogen`) | Fast | Gemini 4 fast tier | $1.50/$7.50 per 1M | Its model card reports more unjustified refusals than 3.8 Flash |
+| Gemini 4 Neon (`gemini-4-neon`) | Medium | Between Hydrogen and Carbon | $3/$15 per 1M | 900 s request deadline |
 | Gemini 4 Carbon (`gemini-4-carbon`) | Slower | Highest | $4/$20 per 1M | Complex layouts, poor scans; 900 s request deadline |
 
-**Recommendation**: Start with Gemini 3.8 Flash or Hydrogen. Switch to Carbon for challenging documents.
+**Recommendation**: Start with Gemini 3.8 Flash or Hydrogen. Switch to Carbon for poor scans or complex layouts.
 
 ### Claude Sonnet 5.5
 
@@ -104,9 +105,9 @@ never followed by a placeholder.
 
 **Image-heavy pages**: Pages with mostly images and little text may return sparse results.
 
-**Handwritten text**: This pipeline is optimized for printed text. Use `AI_htr_extraction/` for handwritten documents.
+**Handwritten text**: This pipeline is optimised for printed text. Use `AI_htr_extraction/` for handwritten documents.
 
-**Non-Latin scripts**: Arabic text extraction works but may need prompt adjustments for optimal results.
+**Non-Latin scripts**: Arabic text extraction works but may need prompt adjustments.
 
 ## Configuration
 
@@ -117,24 +118,25 @@ OMEKA_BASE_URL=https://your-instance.com/api
 OMEKA_KEY_IDENTITY=your_key
 OMEKA_KEY_CREDENTIAL=your_credential
 
-GEMINI_API_KEY=your_key    # For Gemini OCR
-MISTRAL_API_KEY=your_key   # For Mistral OCR
+GEMINI_API_KEY=your_key      # For Gemini OCR
+ANTHROPIC_API_KEY=your_key   # For Claude Sonnet 5.5
+MISTRAL_API_KEY=your_key     # For Mistral OCR
 ```
 
 ## Customization
 
-Edit `ocr_system_prompt.md` to adjust extraction behavior:
+Edit `ocr_system_prompt.md` to adjust extraction behaviour:
 - Reading order rules (columns, sidebars, captions)
 - French typography spacing (`:`, `;`, `!`, `?`)
 - De-hyphenation rules
-- What to preserve vs. normalize
+- What to preserve vs. normalise
 
 ## Troubleshooting
 
 | Problem | Solution |
 |---------|----------|
 | RECITATION errors | Rerun with another model (Gemini 4 Carbon or Claude Sonnet 5.5) |
-| Empty output files | Check PDF isn't corrupted or password-protected |
+| Empty output files | Check that the PDF is not corrupted or password-protected |
 | Page too large | Script auto-uploads large files; no action needed |
 | Out-of-order text | Adjust reading order rules in prompt |
 | API rate limits (transient) | Built-in retry with backoff handles this automatically |
@@ -155,7 +157,7 @@ The Gemini free tier has strict limits (5 RPM, 100 requests/day). The script han
 
 - **Processing speed**: ~20-40 seconds per page
 - **Cost**: ~$0.54 per 450-page document (Gemini 3.6 Flash, measured before the 3.7 swap)
-- **Token usage**: Fixed 258 tokens per page for PDF processing
+- **Token usage**: 1,096 tokens per page at `HIGH` media resolution (vs. 536 at the default `MEDIUM`)
 
 ## Publication workflow
 

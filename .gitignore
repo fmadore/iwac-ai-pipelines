@@ -79,6 +79,9 @@ AI_ocr_extraction/backups/
 AI_ocr_extraction/OCR_Results/
 AI_ocr_extraction/PDF/*
 !AI_ocr_extraction/PDF/.gitkeep
+# Unpublished press scans from Zotero and their transcriptions.
+AI_ocr_multiview/PDF/
+AI_ocr_multiview/OCR_Results/
 # Scholarly PDFs are large (one thesis is 276 MB) and under copyright; the JSON
 # sidecars carry the full extracted text, so they stay local too.
 AI_publication_extraction/OCR_Results/

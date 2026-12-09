@@ -1,8 +1,8 @@
 # CLAUDE.md
 
 AI document-processing pipelines for the Islam West Africa Collection (IWAC), a
-digital archive of 14,500+ items in Omeka S. Each pipeline automates one task —
-OCR extraction and correction, summarization, NER, transcription, HTR, sentiment —
+digital collection in Omeka S. Each pipeline automates one task —
+OCR extraction and correction, summarisation, NER, transcription, HTR, sentiment —
 against Gemini, OpenAI, Mistral, Anthropic, or the open-weights models (Qwen, DeepSeek)
 reached through OpenRouter or served from your own GPU (`serving/`).
 
@@ -29,7 +29,7 @@ Which architecture rules apply depends on the pipeline's category:
 
 - **Text-only** — `AI_summary`, `AI_NER`, `AI_ocr_correction`,
   `AI_reference_indexing`, `AI_sentiment_analysis`, `NotebookLM`
-- **Multimodal** — `AI_audio_summary`, `AI_htr_extraction`, `AI_ocr_extraction`,
+- **Multimodal** — `AI_audio_summary`, `AI_htr_extraction`, `AI_ocr_extraction`, `AI_ocr_multiview`,
   `AI_publication_extraction`, `AI_video_summary`, `AI_summary_issue`,
   `AI_youtube_transcription`
 - **Agent-assisted curation** — `AI_authority_curation`
@@ -92,7 +92,7 @@ asking — every pipeline depends on it.
 **Text-only pipelines route every LLM call through `common/llm_provider.py`.**
 Never instantiate `openai.OpenAI()`, `google.genai.Client()`,
 `mistralai.Mistral()`, or `anthropic.Anthropic()` in a text script. SDK adapters live in that module; the
-dependency-free model catalog and config defaults live in
+dependency-free model catalogue and config defaults live in
 `common/llm_registry.py`. Add models there first so every pipeline picks them up.
 
 **Pipelines pick a model *tier*, not a list of keys.** `TEXT_ECONOMY_MODELS`,
@@ -165,7 +165,7 @@ archival documents to third-party backends, the second because `json_schema`
 support varies by backend. Add models in `common/llm_registry.py`, never by
 letting a pipeline pass an arbitrary `vendor/model` slug through.
 
-**A self-hosted endpoint is deployment state, not catalog state.** `PROVIDER_SELFHOSTED`
+**A self-hosted endpoint is deployment state, not catalogue state.** `PROVIDER_SELFHOSTED`
 covers any OpenAI-compatible server you run yourself; `SelfHostedClient` resolves
 `SELFHOSTED_LLM_BASE_URL` from the environment in `__init__`, exactly as every
 other adapter resolves its key, and raises when it is unset. Never add a base-URL
@@ -174,7 +174,7 @@ the registry entry says *which model*, the environment says *where it is today*,
 and on a cluster that answer changes with every job. The same rule is what keeps
 this public repo free of private hostnames. Failing loudly at construction is
 deliberate: `AI_sentiment_analysis/02` turns that into a *skipped* model rather
-than a dead run, and CI imports the catalog with no endpoint at all. Setup lives
+than a dead run, and CI imports the catalogue with no endpoint at all. Setup lives
 in `serving/`. Note that the same weights reached two ways are two registry keys
 (`qwen3.8-27b-selfhosted` / `qwen3.8-27b-openrouter`), as `gemma-4` /
 `gemma-4-openrouter` already are: the route is half of what a provenance record
@@ -202,16 +202,16 @@ than to branch on a model name. And it **accepts any BCP-47 code in
 accepted and answered normally — so asserting a language the model cannot hear
 returns a fluent transcript rather than an error. The supported-locale list is
 therefore checked client-side in `02c`, and that check is load-bearing: the
-output of a wrong one goes into `bibo:content` as archive full text and nothing
+output of a wrong one goes into `bibo:content` as collection full text and nothing
 downstream can distinguish it from a real transcript. Verify such a claim against
 the live API before writing it down, as `serving/`'s reasoning-level probe does.
 
 ## Omeka gotchas
 
-For anything about the archive itself — resource classes, templates, property
+For anything about the collection itself — resource classes, templates, property
 semantics, the Hugging Face export and how Omeka fields map onto it — invoke the
 `iwac-data` skill rather than inferring from the pipelines. It is the source of
-truth for that, and it is where archive knowledge should be added. (Personal skill,
+truth for that, and it is where collection knowledge should be added. (Personal skill,
 so it may be absent in a fresh clone; the rules below stand on their own.)
 
 The rest of this section is destructive if got wrong, and none of it is apparent

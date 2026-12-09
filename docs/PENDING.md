@@ -4,11 +4,11 @@ What is known to be unfinished, and what closes each item. Remove an entry when
 it is done and record what happened in [CHANGELOG.md](../CHANGELOG.md); add one
 whenever a change stops short of where it should end.
 
-Last reviewed 2026-12-05.
+Last reviewed 2026-12-09.
 
 ## Models from Kalamu: compare, then promote
 
-GPT-6.1 Terra, Mistral Large 4, GLM 5.3 and 5.3 Flash and DeepSeek V4.1 Flash
+GPT-6.1 Terra, Mistral Large 4, GLM 5.3, GLM 5.3 Flash and DeepSeek V4.1 Flash
 (all three on Mistral), and Claude Opus 5.5 and Fable 5.2 are registered,
 called live (2026-11-14) and have authority items, but sit only in
 `TEXT_FULL_MODELS`. Gemini 4 Hydrogen and Carbon also sit in
@@ -28,20 +28,19 @@ compared on real material and placed
   with Gemini 3.5 Transcribe on the Hausa and French recordings before a bulk
   run.
 
-## Gemini 4 Neon and GPT-6.2: probe, then authority items
+## GPT-6.2: probe, then authority items
 
 Registered 2026-12-05 in `TEXT_FULL_MODELS` only. Their ids, ladders and
-prices come from launch coverage of the vendors' pages, which this session
-could not reach; nothing has called them from this repo. Closes when:
+prices come from launch coverage of the vendor's pages; nothing has called
+them from this repo. (Gemini 4 Neon was probed and given item 242451 on
+2026-12-08; only its latency against the 900 s deadline on long requests is
+unmeasured.) Closes when:
 
-1. **Probe each live.** Neon with the Gemini 4 checks of 2026-11-14 (MINIMAL a
-   400, XHIGH accepted, `model_version` naming `gemini-4-neon`, latency
-   against the 900 s deadline). GPT-6.2 Sol and Astra with one request per
-   effort level, `none` included to confirm the 400. Correct the registry
-   where the answer differs.
+1. **Probe each live.** GPT-6.2 Sol and Astra with one request per effort
+   level, `none` included to confirm the 400. Correct the registry where the
+   answer differs.
 2. **Create their authority items** (class 244, template 3, item set 267) and
-   add them to `AI_MODEL_ITEMS`, if Neon is to join `DOCUMENT_MODELS` and the
-   audio, video and issue menus, or either GPT-6.2 model a stamping tier.
+   add them to `AI_MODEL_ITEMS`, if either joins a stamping tier.
 3. **Argon's item 217962** is in `RETIRED_AI_MODEL_ITEM_IDS`. Decide whether
    the Omeka record should say so (Google answers the id with Carbon from
    2026-12-15).
@@ -87,27 +86,23 @@ articles on 2026-10-23. Left:
 
 ## Authority curation: before and after the first live pass
 
-1. **Upload IWAC vocabulary v1.5.** It adds `iwac:descriptionModel`;
-   `00_setup_properties.py --verify` passed on 2026-10-17 (one addition,
-   nothing omitted holds values). Admin → Vocabularies → IWAC Ontology →
-   Update. Until then `AI_authority_curation/03_apply.py` refuses annotated
-   descriptions.
-2. **Review the organisations pilot.** Twelve descriptions were drafted on
+1. **Review the organisations pilot.** Twelve descriptions were drafted on
    2026-10-17 (`AI_authority_curation/output/organisations_20261017T182725`)
    and 35 pairs judged (`…181850`, one merge ready: AMOCI into AMSCI). Approve
    or edit them, then run more organisations before persons.
-3. **Sort "Notices d'autorités à traiter".** 3,005 stubs in set 12826, most
+2. **Sort "Notices d'autorités à traiter".** Stubs in set 12826 (2,855 as of
+   2026-11-20, fewer after subsequent NER rounds), most
    linked first, in runs of about 60 (`--kind unsorted --limit 60`, repeated).
    Decide what happens to the stubs no document links to
    (`unlinked_stubs.csv`): file them or delete them. The 7 already in set 266
    only need to leave the set: they are `ready` rows of the first run's
    `plan_sort.csv`. Two stubs can duplicate each other; the second is caught
    as a duplicate once the first has been filed.
-4. **Wikidata for the rest.** After the organisations pilot, run
+3. **Wikidata for the rest.** After the organisations pilot, run
    `--task wikidata` over organisations (203 without a Wikidata item),
    subjects (156), events (131), places (189), then persons, where name-only
    matches are riskiest.
-5. **Scholarly authors.** The 546 people named in references' author and
+4. **Scholarly authors.** The 546 people named in references' author and
    editor lists need descriptions from professional sources, and ORCID and
    IdRef identifiers. That means the `wikicite` resolvers and an identifier
    write step, neither of which exists here yet. See the skill's last section.
@@ -127,9 +122,9 @@ articles on 2026-10-23. Left:
 
 - **GPT-6 Luna throughput.** `AI_summary` pins it, but the published
   comparison (2.7 h versus DeepSeek 0731 at 31.5 h) was measured on GPT-5.6
-  Luna. Re-run it and update `AI_summary/README.md` and CLAUDE.md.
+  Luna. Re-run it and update `AI_summary/README.md` and `CLAUDE.md`.
 - **Qwen3.8 polarité cross-check.** Only 1.9% of its 12,098 answers are
-  negative. Compare them with the other four members on the same articles before
+  negative. Compare them with the other five members on the same articles before
   a write-up leans on Qwen for that dimension
   (`AI_sentiment_analysis/PANEL_RECORD.md`).
 - **Gemma 4 31B corpus cost.** The ~$8–12 figure is projected from three calls.
@@ -144,7 +139,7 @@ articles on 2026-10-23. Left:
 
 - **Credentials sent to any URL.** `OmekaClient.get_resource(url)` adds the
   Omeka key pair to whatever URL it is given. It should refuse a host other
-  than `OMEKA_BASE_URL`'s. CLAUDE.md asks for approval before touching
+  than `OMEKA_BASE_URL`'s. `CLAUDE.md` asks for approval before touching
   `omeka_client.py`.
 - **Gemini structured output.** google-genai now documents
   `response_json_schema` (full JSON Schema) beside `response_schema`, which is
@@ -177,8 +172,9 @@ articles on 2026-10-23. Left:
 
 - **Cite the article.** Once it has a DOI, add `preferred-citation` to
   `CITATION.cff` and replace "forthcoming" in the README.
-- **Version DOI.** 1.4.0 was tagged on 2026-11-18. When Zenodo has minted its
-  DOI, cite that one, not the concept DOI, for the runs the paper reports.
+- **Version DOI.** 1.4.0 was tagged on 2026-11-18 and its Zenodo version DOI is
+  `10.5281/zenodo.24364145`; cite that one, not the concept DOI, for the runs
+  the paper reports.
 
 ## Test coverage owed
 

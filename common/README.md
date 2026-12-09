@@ -14,7 +14,7 @@ importable package (`pip install -e .`); pipeline scripts are run directly.
 | `reconciliation.py` | Matching of extracted terms against authority records: exact keys, ambiguity across sets, fuzzy candidates for review | — |
 | `write_guard.py` | The gate in front of every bulk write: `--dry-run`, `--yes`, pre-write backup, confirmation | [Write Guard](#write-guard-write_guardpy) |
 | `iwac_config.py` | Constants of the IWAC instance: property IDs, authority item sets, the model authority items | — |
-| `llm_registry.py` | The model catalog, model tiers and per-model defaults; no SDK import | [LLM Provider Configuration Guide](#llm-provider-configuration-guide) |
+| `llm_registry.py` | The model catalogue, model tiers and per-model defaults; no SDK import | [LLM Provider Configuration Guide](#llm-provider-configuration-guide) |
 | `llm_provider.py` | Provider adapters behind one interface: `generate()`, `generate_structured()`, usage totals | [LLM Provider Configuration Guide](#llm-provider-configuration-guide) |
 | `gemini_utils.py` | Gemini client with a finite deadline and the served-model check, Files API upload, text extraction | — |
 | `gemini_page_processor.py` | The page-by-page PDF loop shared by OCR and HTR | [Gemini Page Processor](#gemini-page-processor-gemini_page_processorpy) |
@@ -239,7 +239,7 @@ mime = get_mime_type(Path("file.mp3"))  # "audio/mpeg"
 
 ## Rate Limiter (`rate_limiter.py`)
 
-Shared rate-limiting and quota-exhaustion utilities for Gemini API pipelines. Prevents wasting time retrying when daily quota is exhausted, and optionally throttles requests to stay under RPM limits.
+Shared rate-limiting and quota-exhaustion utilities for API pipelines. Prevents wasting time retrying when daily quota is exhausted, and optionally throttles requests to stay under RPM limits.
 
 ### Quick Start
 
@@ -262,15 +262,15 @@ except APIError as e:
 
 | Component | Description |
 |-----------|-------------|
-| `QuotaExhaustedError` | Exception signaling daily/billing quota is hit — pipeline should stop |
+| `QuotaExhaustedError` | Exception signalling daily/billing quota is hit — pipeline should stop |
 | `is_quota_exhausted(error)` | Returns `True` for daily quota exhaustion (429 + quota indicators), `False` for transient rate limits |
 | `RateLimiter(rpm, logger)` | Proactive throttler; `wait()` sleeps to space requests at `60/rpm` second intervals |
 
 ### Quota Detection
 
 The `is_quota_exhausted()` function distinguishes between:
-- **Transient rate limits** (per-minute) → worth retrying after a short delay
-- **Quota exhaustion** (per-day, billing) → stop immediately, retrying is pointless
+- **Transient rate limits** (per-minute): worth retrying after a short delay
+- **Quota exhaustion** (per-day, billing): stop immediately; retrying is pointless
 
 Detection is based on the HTTP status (429, or 402 for a billing stop) plus message patterns that name a *daily* or *billing* quota — `"exceeded your current quota"`, `"requests_per_model_per_day"` and the like. The bare `RESOURCE_EXHAUSTED` status is deliberately **not** enough: Gemini uses it for per-minute throttling too, and a throttle is not an exhausted quota. A 429 that carries a `retryDelay` is treated as transient. `is_mistral_quota_exhausted()` applies the same idea to Mistral's error shape.
 
@@ -289,7 +289,7 @@ def call_api():
 ```
 
 Features:
-- Exponential backoff with random jitter (prevents synchronized retries)
+- Exponential backoff with random jitter (prevents synchronised retries)
 - A wait the server names ("Please retry in 23.3s", `rate_limiter.retry_delay_seconds`)
   is used instead when it is longer — a guess shorter than it is a wasted attempt
 - `QuotaExhaustedError` and `PermanentError` are always re-raised immediately
@@ -507,12 +507,13 @@ so existing imports remain compatible.
 
 ## Overview
 
-The `LLMConfig` class allows individual scripts to customize AI behavior without modifying the shared provider code. You can now configure:
+The `LLMConfig` class lets individual scripts customise AI behaviour without modifying the shared provider code. You can configure:
 
 - **OpenAI**: `reasoning_effort`, `text_verbosity` and `service_tier`
 - **Gemini / Gemma**: `thinking_level` ("minimal", "low", "medium", or "high"),
   clamped per model to the rungs that model actually has
-- **Mistral**: `reasoning_effort` on Mistral Small 4 only (`none`/`high`)
+- **Mistral**: `reasoning_effort` on Mistral Small 4 (`none`/`high`), Large 4
+  (`low`/`medium`/`high`), and the Mistral-hosted open models (`low`/`high`/`max`)
 - **Anthropic**: `reasoning_effort`, sent as `output_config.effort`
   (`low` … `max`; `minimal` becomes `low`)
 - **OpenRouter / self-hosted**: `reasoning_effort` on the models that accept one
@@ -533,8 +534,8 @@ The provider supports these models via the `MODEL_REGISTRY`:
 
 | Key | Provider | Model ID | Label | Description |
 |-----|----------|----------|-------|-------------|
-| `gpt-6-luna` | OpenAI | `gpt-6-luna` | ChatGPT (GPT-6 Luna) | Cost-optimized tier, $0.10/$0.01/$0.50 per 1M |
-| `gpt-5.6-luna` | OpenAI | `gpt-5.6-luna` | ChatGPT (GPT-5.6 Luna) | Kept for the sentiment panel and historical provenance; no alias resolves to it |
+| `gpt-6-luna` | OpenAI | `gpt-6-luna` | ChatGPT (GPT-6 Luna) | Cost-optimised tier, $0.10/$0.01/$0.50 per 1M; current Luna selection (authority item 125260) |
+| `gpt-5.6-luna` | OpenAI | `gpt-5.6-luna` | ChatGPT (GPT-5.6 Luna) | Kept for the sentiment panel and historical provenance (authority item 79610); no alias resolves to it |
 | `gpt-6.1-terra` | OpenAI | `gpt-6.1-terra` | ChatGPT (GPT-6.1 Terra) | Mid tier, $1/$0.05/$5 per 1M; effort `none`…`max`; in the correction tier only (authority item 217965) |
 | `gpt-5.6-terra` | OpenAI | `gpt-5.6-terra` | ChatGPT (GPT-5.6 Terra) | Previous balanced tier, $2/$0.20/$12 per 1M |
 | `gpt-6.2-sol` | OpenAI | `gpt-6.2-sol` | ChatGPT (GPT-6.2 Sol) | Large tier, $2/$0.10/$10 per 1M ($4/$15 above 272K input tokens); effort `low`…`max`, no `none`; no flex tier; in the correction tier only, no authority item yet |
@@ -549,11 +550,11 @@ The provider supports these models via the `MODEL_REGISTRY`:
 | `gemini-flash-lite` | Gemini | `gemini-flash-lite-latest` | Gemini Flash-Lite | Most cost-effective, lowest latency |
 | `gemini-pro` | Gemini | `gemini-pro-latest` | Gemini Pro | Rolling alias; in no tier — Gemini 4 Carbon and Hydrogen replace it |
 | `gemini-3.6-flash` | Gemini | `gemini-3.6-flash` | Gemini 3.6 Flash | Version-pinned; superseded by 3.7, kept for the backlog it already annotated |
-| `gemini-3.5-flash-lite` | Gemini | `gemini-3.5-flash-lite` | Gemini 3.5 Flash-Lite | Version-pinned; the generation-2 sentiment panel's Gemini seat |
+| `gemini-3.5-flash-lite` | Gemini | `gemini-3.5-flash-lite` | Gemini 3.5 Flash-Lite | Version-pinned; formerly the generation-2 sentiment panel's Gemini seat (replaced by Gemma 4 31B before annotating) |
 | `gemini-3.1-flash-lite` | Gemini | `gemini-3.1-flash-lite` | Gemini 3.1 Flash-Lite | Version-pinned |
 | `gemini-3.1-pro` | Gemini | `gemini-3.1-pro-preview` | Gemini 3.1 Pro | Kept for the annotations written with item 78536; in no tier |
 | `gemini-4-hydrogen` | Gemini | `gemini-4-hydrogen` | Gemini 4 Hydrogen | Gemini 4 fast tier; `LOW`/`MEDIUM`/`HIGH`/`XHIGH` thinking; $1.50/$7.50 per 1M. In the document and correction tiers (authority item 217961) |
-| `gemini-4-neon` | Gemini | `gemini-4-neon` | Gemini 4 Neon | Between Hydrogen and Carbon; `LOW`/`MEDIUM`/`HIGH`/`XHIGH` thinking (not yet probed live); $3/$15 per 1M; no free tier; 900 s request deadline. In the correction tier only, no authority item yet |
+| `gemini-4-neon` | Gemini | `gemini-4-neon` | Gemini 4 Neon | Between Hydrogen and Carbon; `LOW`/`MEDIUM`/`HIGH`/`XHIGH` thinking (verified live 2026-12-08); $3/$15 per 1M; no free tier; 900 s request deadline. In the document and correction tiers (authority item 242451) |
 | `gemini-4-carbon` | Gemini | `gemini-4-carbon` | Gemini 4 Carbon | Google's strongest model; `LOW`/`MEDIUM`/`HIGH` thinking only; $4/$20 per 1M; 900 s request deadline. **The quality choice** in the document and correction tiers (authority item 217963) |
 | `gemma-4` | Gemini | `gemma-4-31b-it` | Gemma 4 31B | Dense open-weights flagship, served on `GEMINI_API_KEY`; text + image only, `MINIMAL`/`HIGH` thinking only |
 | `gemma-4-openrouter` | OpenRouter | `google/gemma-4-31b-it` | Gemma 4 31B (OpenRouter) | The same weights through OpenRouter under `data_collection: deny`; the route NER, reference indexing and the sentiment panel use |
@@ -743,10 +744,10 @@ same request is declined again on the same model; another model may answer it.
 
 Every client keeps `client.usage` (`UsageTotals`): requests, input/output
 tokens, cached input, input written to the prompt cache (OpenAI and Claude bill
-it at 1.25x; OpenRouter reports it for every backend), reasoning tokens where the
+it at 1.25×; OpenRouter reports it for every backend), reasoning tokens where the
 provider reports them, and cost where the provider states it (OpenRouter's `usage.cost`; elsewhere `None`
 rather than a guess from a rate card). `usage.summary()` is one line for a run
-summary, which NER, summarization and reference enrichment print.
+summary, which NER, summarisation and reference enrichment print.
 
 ### OpenAI Parameters
 
@@ -800,14 +801,15 @@ value differs sharply between them:
 
 | Model | Sent | Why |
 |---|---|---|
-| Gemini 3.x, Gemma 4 | *nothing at all* | Google: "we strongly recommend keeping the temperature parameter at its default value of `1.0`"; below 1.0 "may lead to unexpected behavior, such as looping or degraded performance" |
+| Gemini 3.x, Gemini 4, Gemma 4 | *nothing at all* | Google: "we strongly recommend keeping the temperature parameter at its default value of `1.0`"; below 1.0 "may lead to unexpected behavior, such as looping or degraded performance" |
 | DeepSeek V4 family | `1.0` | DeepSeek's 0731 card recommends `temperature = 1.0`, with `top_p = 1.0` outside agentic scenarios |
 | Qwen3.5 | `0.7` | Qwen's published non-thinking recipe; Qwen warns near-greedy decoding causes "performance degradation and endless repetitions" |
 | Qwen3.8 | `1.0` | The thinking-mode recipe shipped in its `generation_config.json`; these models always run thinking-on |
 | Mistral Large 3, Ministral 3 | `0.2` | The one vendor here recommending a low value — 0.05-0.20 for non-creative instruct work |
 | Mistral Small 4 | `0.3` | Mistral's value for its hybrid reasoning model |
-| GPT-5.6, GPT-6 | *never sent* | The reasoning models do not take one |
-| Claude Haiku 5.5 | *never sent* | The API rejects any value but the default with a 400, and the SDK's `messages.create` has no `temperature` parameter |
+| Mistral Large 4, Mistral-hosted open models | *nothing at all* | Mistral's server default applies |
+| GPT-5.6, GPT-6, GPT-6.1, GPT-6.2 | *never sent* | The reasoning models do not take one |
+| Claude 5.x | *never sent* | The API rejects any value but the default with a 400, and the SDK's `messages.create` has no `temperature` parameter |
 
 Looping is the failure that motivates this. In these pipelines it shows up as a
 transcript repeating a paragraph for the rest of a 90-minute interview, or OCR
@@ -848,11 +850,11 @@ would otherwise have broken OCR, HTR, audio, video and every text tier at once.
 | Gemini 3.8 Flash | `"low"`, `"medium"`, `"high"` | `"low"` | Fast processing, bulk tasks (verified live 2026-10-23) |
 | Gemini 4 Hydrogen | `"low"`, `"medium"`, `"high"`, `"xhigh"` | `"low"` | Fast Gemini 4 work (verified live 2026-11-14) |
 | Gemini 4 Carbon | `"low"`, `"medium"`, `"high"` | `"low"` | Hardest scans and handwriting, complex analysis (verified live 2026-11-14) |
-| Gemini 4 Neon | `"low"`, `"medium"`, `"high"`, `"xhigh"` | `"low"` | Between Hydrogen and Carbon (from launch coverage; not yet probed live) |
+| Gemini 4 Neon | `"low"`, `"medium"`, `"high"`, `"xhigh"` | `"low"` | Between Hydrogen and Carbon (verified live 2026-12-08) |
 | Gemini 3.6 Flash / Flash-Lite | `"minimal"`, `"low"`, `"medium"`, `"high"` | `"minimal"` | Cheapest bulk work |
 | Gemma 4 31B | `"minimal"`, `"high"` | `"high"` | Open-weights alternative |
 
-Verified against the live API on 2026-08-14. Re-probe rather than infer when
+Earlier rows verified against the live API on 2026-08-14. Re-probe rather than infer when
 adding a model: nothing in a model's name predicts which rungs it kept.
 
 ### Mistral Parameters
@@ -907,7 +909,7 @@ fails with a 503).
 - **`deepseek-v4-flash`**: the April preview — **archive only**. Removed from every tier on 2026-08-07, so no pipeline offers it and no `--model` accepts it; every DeepSeek Flash run goes to 0731. The `MODEL_REGISTRY` entry survives only so the slug still resolves where it turns up in an old pilot payload; the sentiment values it wrote were deleted from Omeka the same day. `test_the_deepseek_preview_is_archive_only` keeps it out of the tiers.
 - **`deepseek-v4-pro`**: DeepSeek V4 Pro — quality tier, reasons at `"high"` by default; accepts `"high"` / `"xhigh"`.
 
-Three behaviours are specific to this provider and worth knowing:
+Four behaviours are specific to this provider and worth knowing:
 
 **Data collection is denied.** OpenRouter dispatches to third-party inference
 backends and defaults to allowing ones that may retain or train on the payload.
@@ -954,9 +956,9 @@ here: there is no router in front filtering for backends that honour
 | Variable | Required | Description |
 |---|---|---|
 | `SELFHOSTED_LLM_BASE_URL` | yes | e.g. `http://localhost:8000/v1`, typically an SSH tunnel to a compute node |
-| `SELFHOSTED_LLM_API_KEY` | no | Matches the server's `--api-key`; falls back to vLLM's `EMPTY` convention |
+| `SELFHOSTED_LLM_API_KEY` | no | Matches the server's `VLLM_API_KEY` / `--api-key`; falls back to vLLM's `EMPTY` convention |
 
-**The endpoint is not in the catalog.** A `MODEL_REGISTRY` entry describes a
+**The endpoint is not in the catalogue.** A `MODEL_REGISTRY` entry describes a
 model; where it is served today is deployment state, and on a cluster it changes
 with every job. So the URL is read from the environment by the adapter, exactly
 as every other client reads its key, and no pipeline passes one through. A
@@ -1020,10 +1022,10 @@ To add a new model to the registry:
 ## Troubleshooting
 
 **Q: Why is Gemini ignoring my `thinking_budget` setting?**
-A: Gemini 3 models use `thinking_level` (e.g., `"low"`, `"high"`), not the older `thinking_budget` parameter. The provider handles this automatically.
+A: Gemini 3 and 4 models use `thinking_level` (e.g., `"low"`, `"high"`), not the older `thinking_budget` parameter. The provider handles this automatically.
 
 **Q: Can I disable thinking for Gemini?**
-A: No. Gemini 3 models always reason to some degree. Ask for `thinking_level="minimal"`; the clamp maps it to the shallowest rung the model has.
+A: No. Gemini 3 and 4 models always reason to some degree. Ask for `thinking_level="minimal"`; the clamp maps it to the shallowest rung the model has.
 
 **Q: Why isn't OpenAI using my `temperature` setting?**  
 A: The Responses client never sends one — the GPT-5.6 and GPT-6 reasoning models do not take it. Use `reasoning_effort` and `text_verbosity` instead.
@@ -1046,7 +1048,3 @@ See the [pipeline contract](../docs/PIPELINE_CONTRACTS.md) for inputs, outputs,
 resume identity, incomplete-output handling and Omeka write semantics, and the
 [publication guide](../docs/PUBLICATION.md) for legacy-artifact migration and
 release validation.
-
-GPT-6 Luna is the current Luna selection (Omeka item 125260). The explicit
-`gpt-5.6-luna` key and item 79610 remain available for the unchanged sentiment
-panel and historical provenance; they do not alias to GPT-6 Luna.

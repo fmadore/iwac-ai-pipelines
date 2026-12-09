@@ -3,11 +3,30 @@
 Releases are tagged on GitHub and archived on Zenodo (concept DOI
 [10.5281/zenodo.21804210](https://doi.org/10.5281/zenodo.21804210)). The
 second half of this file holds the operational history that used to live as
-comments beside the constants it explains — kept because an annotation on the
-archive can only be read back with it, moved here so the code states rules and
+comments beside the constants it explains — kept because an annotation in the
+collection can only be read back with it, moved here so the code states rules and
 the changelog tells stories.
 
 ## Unreleased
+
+### 2026-12-08 — Gemini 4 Neon joins the document tier
+
+- Probed live: MINIMAL a 400; LOW, MEDIUM, HIGH and XHIGH accepted, each
+  answered by `gemini-4-neon` itself. The registry's ladder stands.
+- Authority item 242451 created, so Neon is in `AI_MODEL_ITEMS` and
+  `GEMINI_DOCUMENT_MODELS`: OCR and HTR offer it and their step 03 can stamp
+  it. The audio, video and issue menus keep their own lists and do not yet.
+
+### 2026-12-08 — `AI_ocr_multiview`
+
+- New pipeline for articles photographed in overlapping views, the binding
+  hiding each page's inner margin: a Zotero collector, and step 02 merging
+  the views in one request or after a line-level page reading, with a check
+  that lists merged words no page reading contains. First used on *Le Jour*
+  (Islam Côte d'Ivoire, « À traiter »), where the two-step merge kept the
+  source's spelling and the one-request merge rewrote it; a word the fold cuts
+  in every view is completed only when its visible letters allow one word.
+  The merged texts go back to Zotero as child notes through the Zotero MCP.
 
 ### 2026-12-05 — Gemini 4 Neon and GPT-6.2 in; Gemini 4 Argon out
 
@@ -108,8 +127,8 @@ could produce plausible but wrong output. All are fixed, each with a test:
 ### 2026-11-26 — Beninese press: NER written
 
 - `AI_NER/01` on Bénin with Claude Haiku 5.5: 2,003 articles from 32 item
-  sets, 1,983 extracted (20 without text) in 23 minutes. `02` matched 73.3 %
-  of place and 59.1 % of subject mentions. The context check dropped every
+  sets, 1,983 extracted (20 without text) in 23 minutes. `02` matched 73.3%
+  of place and 59.1% of subject mentions. The context check dropped every
   "Borgou" link: the only record, 60482, is the Togolese canton of Kpendjal
   (Q117831419), yet 79 of its 81 documents named the Beninese department. The
   department became 226113 (Q29136, alternatives "Département du Borgou",
@@ -133,7 +152,7 @@ could produce plausible but wrong output. All are fixed, each with a test:
   127882. Nine items wait in the registry.
 - The same day, on the curator's word, the six former prefectures that paired
   two departments (Atacora-Donga … Zou-Collines, 229605–229615). `AI_NER/02`
-  re-run (places 81.1 %, subjects 63.6 %), the context check on the 1,013
+  re-run (places 81.1%, subjects 63.6%), the context check on the 1,013
   articles concerned, then `03` wrote 492 spatial and 727 subject links on 791
   articles (`AI_NER/output/_pre_write_ner_links_20261130T094818Z_1147b986.jsonl`).
   The subject potential-match step of `02` took about an hour this time,
@@ -159,7 +178,7 @@ could produce plausible but wrong output. All are fixed, each with a test:
 ### 2026-11-25 — A decision registry for authority curation
 
 - `AI_authority_curation/decisions.csv` and `decision_log.py`: one row per
-  decision the archive cannot show — merges, splits, links removed after a
+  decision the collection cannot show — merges, splits, links removed after a
   review, refusals, acts left to the curator. `02_build_plan.py` and
   `06_ner_plan.py` mark proposals it refuses as `rejected`; `03_apply.py`,
   `04_merge.py` and `07_create.py` refuse them even from an old approved plan,
@@ -199,7 +218,7 @@ could produce plausible but wrong output. All are fixed, each with a test:
   per plan CSV, rows coloured by status, links clickable. The CSVs stay what
   the write steps read. `openpyxl` joins the dependencies.
 - The Togo pass (1,564 articles, Haiku 5.5, 2026-10-23): 245 clusters of
-  leftovers reviewed, then on 2026-11-20 32 stubs filed with descriptions and
+  leftovers reviewed, then on 2026-11-20, 32 stubs filed with descriptions and
   21 role links, 120 records created and alternative names added to 24
   (`AI_authority_curation/output/ner_togo_20261120T104127/`). Curator's rules
   on the way: no bare "Zongo" in any title or alternative (quarters and
@@ -230,7 +249,7 @@ could produce plausible but wrong output. All are fixed, each with a test:
 - Wikidata reconciliation now follows every NER round, after `AI_NER/03`: the
   collector reads only records that documents link to, so straight after the
   creations it found 28 of the 152.
-- Then, the same day: AI_NER/02 re-run (places 84.3 %, subjects 60.0 %), the
+- Then, the same day: `AI_NER/02` re-run (places 84.3%, subjects 60.0%), the
   context check (227 drops, 70 fuzzy or ambiguous terms settled), the bare
   alternative "Fête nationale" removed from 248, and `AI_NER/03` wrote 703
   spatial and 5,142 subject links on 1,473 Togolese articles, annotated
@@ -1125,7 +1144,7 @@ First archived release.
 
 # Operational history
 
-What the constants used to explain in place. Dates are when the archive changed.
+What the constants used to explain in place. Dates are when the collection changed.
 
 ## AI model authority items (`common/iwac_config.AI_MODEL_ITEMS`)
 
@@ -1176,11 +1195,14 @@ What the constants used to explain in place. Dates are when the archive changed.
 - **2026-10-23** — `claude-sonnet-5-5` (item 188959, listed under category
   78030) for OCR and HTR, which stamp it as `iwac:ocrModel`. Registry key and
   `dcterms:alternative` are both the API model id, as for Haiku 5.5.
-
-- **2026-11-14** — 217961–217973 created for the Kalamu models (see Unreleased) and the Gemini
+- **2026-11-14** — 217961–217973 created for the Kalamu models (see 1.4.0) and the Gemini
   4 trio, and appended to 78030's `dcterms:hasPart` (backup of 78030 in
   `AI_audio_summary/backups/model_items_2026-11-14/`). With them Voxtral 3
   transcripts become annotatable by `AI_audio_summary/03`.
+- **2026-12-08** — 242451 *Gemini 4 Neon* created and appended to 78030's
+  `dcterms:hasPart` (backup of 78030 in
+  `AI_ocr_extraction/backups/2026-12-08_neon_authority/`). No `iwac-index`
+  identifier yet: that pass assigns its own.
 
 ## Model registry (`common/llm_registry.py`)
 
@@ -1188,7 +1210,7 @@ What the constants used to explain in place. Dates are when the archive changed.
   it is served on the free tier, and Google's pricing page states that
   free-tier content is used to improve its products — the thing
   `data_collection: "deny"` exists to prevent when whole archival articles are
-  sent. `gemma-4-openrouter` is the key for anything that sends archive text;
+  sent. `gemma-4-openrouter` is the key for anything that sends collection text;
   `gemma-4` stays for multimodal document work the chat API cannot do. Gemma
   has two thinking levels, MINIMAL and HIGH; a request for "medium" lands on
   `high`.
