@@ -9,6 +9,36 @@ the changelog tells stories.
 
 ## Unreleased
 
+### 2026-12-09 — Ivorian press: NER leftovers and the second link write
+
+- `AI_NER/01` on Côte d'Ivoire with Claude Haiku 5.5 (3,992 articles); the
+  first `03` write changed 3,352 articles on 2026-12-07
+  (`AI_NER/output/_pre_write_ner_links_20261207T051346Z_8c20958e.jsonl`).
+- The leftovers: on the curator's request every uncertain proposal and every
+  "à trancher" row was re-read by Haiku agents on the full articles, and fuzzy
+  matches got the same check (now step 5 of the curation reference). Written,
+  high confidence only (`AI_authority_curation/output/ner_cote_d_ivoire_20261209T124327/`):
+  85 records created, alternatives on 63 records, 3 stubs filed. A describe
+  pass on 104 existing records wrote 74 descriptions and 27 roles.
+- Thirteen duplicates merged, the curator confirming each pair and the
+  survivor: Ahmadiyya 76335 into the subject 96, UCM 754 into 62125, Abdoul
+  Rachid Anwar 931 into 76518, Ahmed Tidiane Ba 67806 into Tidiane Bah 1197,
+  Muzdalifa 76481 into 13273, two Arafat stubs into 60469, and others; then
+  Mouathier Diakité 76522 into Mattié Diakité 46277 (nine articles named
+  both). Fields only the losers held were copied, and the losers deleted.
+- Four records that mixed two men split, the second man's articles read by
+  Haiku and moved to a new record: Ibrahima Koné, minister of Tourism
+  (243909, from 64662), the human-rights Ali Ouattara (243912, from 23628),
+  Me Ibrahim Doumbia of the MIDH (243914, from 23551), Joseph Attoumbré,
+  delegate in Adjamé (243916, from 76911). Links to four other Konés removed;
+  the rest wait in the registry.
+- `02` re-run (places 82.2%, subjects 66.0%), the context check on 2,454
+  articles, then `03` wrote 321 spatial and 804 subject links on 831
+  articles (`AI_NER/output/_pre_write_ner_links_20261209T164737Z_a1fe9bfa.jsonl`).
+  One match the split had removed (48301 → 64662) was taken out of the
+  checked CSV by hand before the write. Medium-confidence proposals and eight
+  possible duplicates wait for the curator in the propositions workbook.
+
 ### 2026-12-09 — Mistral OCR: confidence, served-model check, no signed URL
 
 - Checked against the docs and the live API: `mistral-ocr-4-1` is still the

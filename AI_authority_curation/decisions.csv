@@ -102,3 +102,51 @@ date,action,records,value,status,decided_by,note,source
 2026-12-07,split,1263 954 959,Adama Ouédraogo,done,curator,"1263 stays the INSS/CNRST researcher (b. 1958, also CMBF vice-president); 33 links to other men removed (21 had been added by Haiku NER), 6214 moved to 954, 112510 and ten Observateur Paalga bylines moved to 959, 2746 author 959 -> 1263; of 7 unclear links, 3914 and 10188 kept (CMBF member, probably him), 6687 60980 116399 116427 removed, 11903 byline moved to a new record 242446 (An-Nasr Vendredi contributor)",output/adama_ouedraogo_20261207T115705
 2026-12-07,identifier,1263,ORCID 0000-0002-4725-1574; OpenAlex A5020851417,rejected,curator,belong to a UVSQ demographer and a World Bank education specialist; Wikidata Q113527727 still carries them until the QuickStatements removal is run,output/adama_ouedraogo_20261207T115705
 2026-12-07,create,242446,Adama Ouédraogo,done,curator,"An-Nasr Vendredi contributor signing ""Adama OUEDRAOGO 65"" (11903, 2009), split from 1263",output/adama_ouedraogo_annasr_20261207T120920
+2026-12-09,merge,96 76335,Ahmadiyya,done,curator via plan,Ahmadiyya merged into Ahmadiyya,output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,delete,76335,Ahmadiyya,pending,curator,"merged loser, no links left",output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,merge,62125 754,Union Culturelle Musulmane,done,curator via plan,Union Culturelle Musulmane merged into Union Culturelle Musulmane de Côte d'Ivoire,output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,delete,754,Union Culturelle Musulmane,pending,curator,"merged loser, no links left",output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,merge,76518 931,Abdoul Rachid Anwar,done,curator via plan,Abdoul Rachid Anwar merged into Abdul Rashid Anwar,output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,delete,931,Abdoul Rachid Anwar,pending,curator,"merged loser, no links left",output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,merge,1197 67806,Ahmed Tidiane Ba,done,curator via plan,Ahmed Tidiane Ba merged into Tidiane Bah,output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,delete,67806,Ahmed Tidiane Ba,pending,curator,"merged loser, no links left",output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,merge,13273 76481,Muzdalifa,done,curator via plan,Muzdalifa merged into Mouzdalifa,output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,delete,76481,Muzdalifa,pending,curator,"merged loser, no links left",output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,merge,60469 14113,Mont Arafat,done,curator via plan,Mont Arafat merged into Mont Arafat,output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,delete,14113,Mont Arafat,pending,curator,"merged loser, no links left",output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,merge,60469 15128,Arafat,done,curator via plan,Arafat merged into Mont Arafat,output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,delete,15128,Arafat,pending,curator,"merged loser, no links left",output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,merge,23627 76918,Foussény Dembelé,done,curator via plan,Foussény Dembelé merged into Dembelé Fousseni,output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,delete,76918,Foussény Dembelé,pending,curator,"merged loser, no links left",output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,merge,44307 48432,Ibourahima Binaté,done,curator via plan,Ibourahima Binaté merged into Ibrahim Binaté,output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,delete,48432,Ibourahima Binaté,pending,curator,"merged loser, no links left",output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,merge,44307 76902,Bourahima Binaté,done,curator via plan,Bourahima Binaté merged into Ibrahim Binaté,output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,delete,76902,Bourahima Binaté,pending,curator,"merged loser, no links left",output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,merge,46277 76523,Matié Diakité,done,curator via plan,Matié Diakité merged into Mattié Diakité,output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,delete,76523,Matié Diakité,pending,curator,"merged loser, no links left",output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,merge,76323 126847,Palais présidentiel de Kossyam,done,curator via plan,Palais présidentiel de Kossyam merged into Palais Kosyam,output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,delete,126847,Palais présidentiel de Kossyam,pending,curator,"merged loser, no links left",output/ner_cote_d_ivoire_merges_20261209
+2026-12-09,split,64662,Ibrahim Koné,pending,Haiku full-text check,"18 articles = LIPCI/ENA imam (keeps 64662); 11 = Ibrahima Koné, minister of Tourism 1976-80 (new record); 17 other Konés or unidentifiable, 73706 76592 62651 possibly the imam",output/../AI_NER/output/leftovers_cote_d_ivoire/conflated
+2026-12-09,split,23628,Ali Ouattara,pending,Haiku full-text check,"29 articles = Niangon imam (keeps 23628); 7 = human-rights Ali Ouattara (Amnesty CI 2006, CAF-CPI 2024; not shown to be one man)",output/../AI_NER/output/leftovers_cote_d_ivoire/conflated
+2026-12-09,split,23551,Ibrahim Doumbia,pending,Haiku full-text check,"15 articles = Plume Libre journalist (keeps 23551); 3 = Me Ibrahim Doumbia, MIDH lawyer 2002 (new record); 5 name no one identifiable",output/../AI_NER/output/leftovers_cote_d_ivoire/conflated
+2026-12-09,split,76911,Joseph Atoumgbré,pending,Haiku full-text check,"1 article = 2009 Le Temps journalist (keeps 76911); 4 = Joseph Attoumbré, government delegate in Adjamé 1976-77 (new record)",output/../AI_NER/output/leftovers_cote_d_ivoire/conflated
+2026-12-09,delete,126528,Barrage de Samendéni,done,curator,deletion confirmed in Omeka,decision_log.py check-deletes
+2026-12-09,delete,76335,Ahmadiyya,done,curator,deletion confirmed in Omeka,decision_log.py check-deletes
+2026-12-09,delete,754,Union Culturelle Musulmane,done,curator,deletion confirmed in Omeka,decision_log.py check-deletes
+2026-12-09,delete,931,Abdoul Rachid Anwar,done,curator,deletion confirmed in Omeka,decision_log.py check-deletes
+2026-12-09,delete,67806,Ahmed Tidiane Ba,done,curator,deletion confirmed in Omeka,decision_log.py check-deletes
+2026-12-09,delete,76481,Muzdalifa,done,curator,deletion confirmed in Omeka,decision_log.py check-deletes
+2026-12-09,delete,14113,Mont Arafat,done,curator,deletion confirmed in Omeka,decision_log.py check-deletes
+2026-12-09,delete,15128,Arafat,done,curator,deletion confirmed in Omeka,decision_log.py check-deletes
+2026-12-09,delete,76918,Foussény Dembelé,done,curator,deletion confirmed in Omeka,decision_log.py check-deletes
+2026-12-09,delete,48432,Ibourahima Binaté,done,curator,deletion confirmed in Omeka,decision_log.py check-deletes
+2026-12-09,delete,76902,Bourahima Binaté,done,curator,deletion confirmed in Omeka,decision_log.py check-deletes
+2026-12-09,delete,76523,Matié Diakité,done,curator,deletion confirmed in Omeka,decision_log.py check-deletes
+2026-12-09,delete,126847,Palais présidentiel de Kossyam,done,curator,deletion confirmed in Omeka,decision_log.py check-deletes
+2026-12-09,split,64662 243909,Ibrahim Koné,done,curator,"11 articles on the 1976-80 Tourism minister moved to new 243909 Ibrahima Koné; links on 64969 64991 48301 63905 (other men) removed; Dr Koné Ibrahim (health inspector, 62361 62696 63829 68239) and 73706 76592 62651 63850 61551 68066 2677 68305 77951 left on 64662 for the curator",output/splits_cote_d_ivoire_20261209
+2026-12-09,split,23628 243912,Ali Ouattara,done,curator,"7 articles on the human-rights Ali Ouattara (Amnesty CI 2006, CAF-CPI 2024) moved to new 243912",output/splits_cote_d_ivoire_20261209
+2026-12-09,split,23551 243914,Ibrahim Doumbia,done,curator,3 articles on Me Ibrahim Doumbia (MIDH) moved to new 243914; 24121 48624 72235 72241 74683 left on 23551,output/splits_cote_d_ivoire_20261209
+2026-12-09,split,76911 243916,Joseph Atoumgbré,done,curator,4 articles on the 1976-77 Adjamé delegate moved to new 243916 Joseph Attoumbré,output/splits_cote_d_ivoire_20261209
+2026-12-09,merge,46277 76522,Mouathier Diakité,done,curator via plan,Mouathier Diakité merged into Mattié Diakité,output/diakite_merge_20261209
+2026-12-09,delete,76522,Mouathier Diakité,pending,curator,"merged loser, no links left",output/diakite_merge_20261209
+2026-12-09,delete,76522,Mouathier Diakité,done,curator,deletion confirmed in Omeka,decision_log.py check-deletes
