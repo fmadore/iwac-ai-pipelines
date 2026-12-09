@@ -54,7 +54,8 @@ so a template filter would over- and under-select at once.
 ## The JSON sidecar
 
 The point of this pipeline. `OCR_Results/<item_id>.json` holds every block with
-its structural label, its bounding box, and the role this pipeline assigned:
+its structural label, its bounding box, its confidence scores, and the role
+this pipeline assigned:
 
 | role | meaning | written to `bibo:content` |
 |---|---|:---:|
@@ -165,6 +166,11 @@ but whatever ran is what step 03 stamps into an `iwac:ocrModel` annotation, and
 a run that cannot name its model cannot be cited. Same reasoning that retired
 `gemini-flash-latest` as an annotation key — see `common/iwac_config.py`.
 
+Pinning is checked, not assumed. Every response names the model that wrote it,
+direct or batched, and `check_served_model()` stops the run if that is not the
+one requested. A batch answered by another model is refused whole and nothing
+is written.
+
 The annotation links Omeka item **111889** ("Mistral OCR 4.1"). This is the
 first OCR provenance on this corpus: all 425 `bibo:content` values currently on
 the reference classes carry no `@annotation` at all.
@@ -265,9 +271,15 @@ journal empty in both. It under-extracts as documents grow, which is the wrong
 direction for a corpus of books. Citations are therefore extracted from the
 `apparatus` blocks by step 04 through `common/llm_provider.py` instead.
 
-**Block confidence scores are not available.** The model card advertises
-block-level confidence, but the SDK's `confidence_scores_granularity` accepts
-only `word` and `page`, and the block objects carry no confidence field.
+**Confidence flags pages, it does not correct them.** Requests ask for
+`confidence_scores_granularity="block"`. Each block in the sidecar then carries
+`average_content_confidence_score`, `minimum_content_confidence_score` and
+`block_type_confidence_score`, the last being how sure the model is of the
+label itself. Each page carries its average and minimum. A page whose average
+falls below `LOW_CONFIDENCE_PAGE_AVERAGE` (0.90) is listed in
+`low_confidence_pages`, numbered as the text's page markers. Page minimums are
+not used: one hard word puts them under 0.5 on a clean page. The 0.90 threshold
+is provisional until it is measured on the backlog's scans.
 
 **Copyright.** Reference full text is overwhelmingly non-public on Omeka (7 of
 423 values), and the public Hugging Face projection masks it per row. Step 03

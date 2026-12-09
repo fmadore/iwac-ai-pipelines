@@ -65,12 +65,15 @@ from common.mistral_ocr import (
     BATCH_PRICE_PER_1000_PAGES,
     BATCH_TERMINAL_STATUSES,
     MISTRAL_OCR_MODEL,
+    PAGE_CONFIDENCE_KEYS,
     PRICE_PER_1000_PAGES,
     MistralOcrClient,
     classify_blocks,
+    confidence_fields,
+    low_confidence_pages,
     render_plain_text,
 )
-from common.rate_limiter import QuotaExhaustedError
+from common.rate_limiter import QuotaExhaustedError, ServedModelMismatchError
 
 console = Console()
 
@@ -82,9 +85,18 @@ RESULTS_DIR = SCRIPT_DIR / "OCR_Results"
 BATCH_DIR = RESULTS_DIR / "batch_jobs"
 LOG_DIR = SCRIPT_DIR / "log"
 
-#: Bumped when the block→text rules change, so ``--force`` is not the only way
-#: to tell an old sidecar from one this version would produce.
-SIDECAR_VERSION = 1
+#: Bumped when the block→text rules or the sidecar's fields change, so
+#: ``--force`` is not the only way to tell an old sidecar from a current one.
+#: 2: block and page confidence, ``pages_billed``, ``low_confidence_pages``.
+SIDECAR_VERSION = 2
+
+#: A page whose average confidence falls below this is listed in the sidecar's
+#: ``low_confidence_pages`` and counted in the run summary, as a page to read
+#: before trusting its text. Provisional: two clean synthetic pages scored
+#: 0.96–0.98, and no scanned page of the backlog has been measured yet (see
+#: docs/PENDING.md). The scores are in the sidecar, so a calibrated threshold
+#: can re-flag old output without a second OCR.
+LOW_CONFIDENCE_PAGE_AVERAGE = 0.90
 
 
 def build_sidecar(
@@ -105,6 +117,7 @@ def build_sidecar(
         pages.append({
             "index": index,
             "dimensions": raw.get("dimensions"),
+            "confidence": confidence_fields(raw.get("confidence_scores"), PAGE_CONFIDENCE_KEYS),
             "tables": raw.get("tables") or [],
             "hyperlinks": raw.get("hyperlinks") or [],
             "blocks": [
@@ -113,6 +126,7 @@ def build_sidecar(
                     "role": b.role,
                     "content": b.content,
                     "bbox": b.bbox,
+                    "confidence": b.confidence,
                 }
                 for b in by_page.get(index, [])
             ],
@@ -124,6 +138,9 @@ def build_sidecar(
         "source_bytes": pdf_path.stat().st_size,
         "model": result.model,
         "pages_processed": result.pages_processed,
+        "pages_billed": result.pages_billed,
+        "low_confidence_threshold": LOW_CONFIDENCE_PAGE_AVERAGE,
+        "low_confidence_pages": low_confidence_pages(result.pages, LOW_CONFIDENCE_PAGE_AVERAGE),
         "upload_parts": result.parts,
         "warnings": result.warnings,
         "elapsed_seconds": round(elapsed, 2) if elapsed is not None else None,
@@ -192,6 +209,13 @@ def write_outputs(
         f"[cyan]{roles.get('apparatus', 0)} apparatus[/] · "
         f"{roles.get('furniture', 0)} furniture dropped"
     )
+    flagged = sidecar["low_confidence_pages"]
+    if flagged:
+        shown = ", ".join(str(n) for n in flagged[:12]) + (" …" if len(flagged) > 12 else "")
+        console.print(
+            f"  [yellow]⚠[/] {len(flagged)} page(s) below {LOW_CONFIDENCE_PAGE_AVERAGE:.2f} "
+            f"average confidence: {shown}"
+        )
     logging.info(
         "%s: %d pages, %d chars, roles=%s",
         pdf_path.name, result.pages_processed, len(text), roles,
@@ -221,12 +245,16 @@ def _summary(sidecars: List[Dict], failed: int, price_per_1000: float, elapsed: 
     console.print()
     console.rule("[bold cyan]Summary")
     total_pages = sum(s["pages_processed"] for s in sidecars)
+    # What Mistral reported billing, where every part reported it.
+    billed_pages = sum(s["pages_billed"] if s.get("pages_billed") is not None
+                       else s["pages_processed"] for s in sidecars)
     console.print(key_value_table([
         ("Documents processed", len(sidecars)),
         ("Failed", failed),
         ("Pages", f"{total_pages:,}"),
+        ("Low-confidence pages", f"{sum(len(s['low_confidence_pages']) for s in sidecars):,}"),
         ("Characters", f"{sum(s['text_characters'] for s in sidecars):,}"),
-        ("Billed (approx.)", f"~${total_pages * price_per_1000 / 1000:,.2f}"),
+        ("Billed (approx.)", f"~${billed_pages * price_per_1000 / 1000:,.2f}"),
         ("Elapsed", f"{elapsed:,.1f}s"),
     ], title="Run", value_style="cyan"))
 
@@ -254,6 +282,11 @@ def run_direct(client: MistralOcrClient, pdf_files: List[Path]) -> int:
                 sidecars.append(sidecar)
             else:
                 failed += 1
+        except ServedModelMismatchError as exc:
+            console.print(f"\n[red]✗ Wrong model answered[/] — stopping. {exc}")
+            logging.error("Served model mismatch on %s: %s", pdf_path.name, exc)
+            quota_hit = True
+            break
         except QuotaExhaustedError as exc:
             console.print(f"\n[red]✗ Quota exhausted[/] — stopping. {exc}")
             logging.error("Quota exhausted on %s: %s", pdf_path.name, exc)
@@ -383,7 +416,13 @@ def run_batch(client: MistralOcrClient, manifest: Dict, poll_seconds: int) -> in
     except QuotaExhaustedError as exc:
         console.print(f"[red]✗ Quota exhausted[/] while polling: {exc}")
         return 1
-    return collect_batch(client, manifest, job)
+    try:
+        return collect_batch(client, manifest, job)
+    except ServedModelMismatchError as exc:
+        # Raised before any file is written; the manifest stays uncollected.
+        console.print(f"[red]✗ Wrong model answered[/] — nothing written. {exc}")
+        logging.error("Batch %s: served model mismatch: %s", job_id, exc)
+        return 1
 
 
 def main() -> int:

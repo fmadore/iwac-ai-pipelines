@@ -384,8 +384,20 @@ def test_batch_parts_are_stitched_with_source_page_numbers():
     assert [p["index"] for p in doc.pages] == [0, 1, 2, 3, 4]
     assert doc.pages[3]["markdown"] == "fin 0"
     assert doc.parts == 2 and doc.warnings == ["split"]
+    assert doc.pages_billed == 5
     # Same shape the direct path hands to classify_blocks.
     assert render_plain_text(classify_blocks(doc.pages)).startswith("corps 0")
+
+
+def test_a_batch_answered_by_another_model_is_refused_whole():
+    from common.mistral_ocr import assemble_batch_results
+    from common.rate_limiter import ServedModelMismatchError
+
+    rerouted = {**_ocr_body(2), "model": "mistral-ocr-5-0"}
+    with pytest.raises(ServedModelMismatchError):
+        assemble_batch_results(_manifest(), [
+            _line("100::1", _ocr_body(3)), _line("100::2", _ocr_body(2)), _line("200::1", rerouted),
+        ])
 
 
 @pytest.mark.parametrize("bad_line", [
@@ -421,8 +433,7 @@ def test_batch_and_direct_requests_share_one_set_of_options():
 
 
 class _FakeFiles:
-    def __init__(self, signed_url_failures=0):
-        self.signed_url_failures = signed_url_failures
+    def __init__(self):
         self.uploads = 0
         self.deleted = []
 
@@ -430,50 +441,114 @@ class _FakeFiles:
         self.uploads += 1
         return type("Uploaded", (), {"id": "file-1"})()
 
-    def get_signed_url(self, *, file_id):
-        if self.signed_url_failures:
-            self.signed_url_failures -= 1
-            raise ConnectionError("transient")
-        return type("Signed", (), {"url": f"https://signed/{file_id}"})()
-
     def delete(self, *, file_id):
         self.deleted.append(file_id)
 
 
 class _FakeOcr:
-    def __init__(self):
-        self.document_urls = []
+    def __init__(self, *, failures=0, served=MISTRAL_OCR_MODEL, billed=1):
+        self.failures = failures
+        self.served = served
+        self.billed = billed
+        self.documents = []
 
     def process(self, *, model, document, **options):
-        self.document_urls.append(document["document_url"])
-        return type("Response", (), {"pages": [{"index": 0, "markdown": "text"}]})()
+        self.documents.append(document)
+        if self.failures:
+            self.failures -= 1
+            raise ConnectionError("transient")
+        usage = type("Usage", (), {"pages_processed": self.billed})()
+        return type("Response", (), {"pages": [{"index": 0, "markdown": "text"}],
+                                     "model": self.served, "usage_info": usage})()
 
 
-def _fake_ocr_client(monkeypatch, files):
+def _fake_ocr_client(monkeypatch, files, ocr_api=None):
     from common import mistral_ocr
     from common.mistral_ocr import MistralOcrClient
 
     monkeypatch.setattr("common.retry.time.sleep", lambda _s: None)
     ocr = MistralOcrClient.__new__(MistralOcrClient)
-    ocr.client = type("Client", (), {"files": files, "ocr": _FakeOcr()})()
+    ocr.client = type("Client", (), {"files": files, "ocr": ocr_api or _FakeOcr()})()
     ocr.model = MISTRAL_OCR_MODEL
     ocr.logger = mistral_ocr.LOGGER
     ocr.rate_limiter = mistral_ocr.RateLimiter(None)
     return ocr
 
 
-def test_retry_after_failed_signed_url_fetches_it_again(monkeypatch):
+def test_the_uploaded_file_is_named_by_id_and_a_retry_does_not_upload_again(monkeypatch):
     from common.mistral_ocr import PdfPart
 
-    files = _FakeFiles(signed_url_failures=1)
-    ocr = _fake_ocr_client(monkeypatch, files)
+    files = _FakeFiles()
+    ocr = _fake_ocr_client(monkeypatch, files, _FakeOcr(failures=1, billed=1))
 
-    pages = ocr._process_part(PdfPart(data=b"%PDF", first_page_index=4, page_count=1), "doc.pdf")
+    pages, billed = ocr._process_part(PdfPart(data=b"%PDF", first_page_index=4, page_count=1), "doc.pdf")
 
-    assert ocr.client.ocr.document_urls == ["https://signed/file-1"]
-    assert files.uploads == 1  # the upload is not repeated
+    assert ocr.client.ocr.documents == [{"type": "file", "file_id": "file-1"}] * 2
+    assert files.uploads == 1
     assert files.deleted == ["file-1"]
     assert pages[0]["index"] == 4
+    assert billed == 1
+
+
+def test_a_reroute_to_another_model_stops_the_run_and_still_deletes_the_upload(monkeypatch):
+    from common.mistral_ocr import PdfPart
+    from common.rate_limiter import ServedModelMismatchError
+
+    files = _FakeFiles()
+    ocr_api = _FakeOcr(served="mistral-ocr-5-0")
+    ocr = _fake_ocr_client(monkeypatch, files, ocr_api)
+
+    with pytest.raises(ServedModelMismatchError):
+        ocr._process_part(PdfPart(data=b"%PDF", first_page_index=0, page_count=1), "doc.pdf")
+    assert len(ocr_api.documents) == 1  # not retried: a reroute is not transient
+    assert files.deleted == ["file-1"]
+
+
+def test_billed_pages_are_summed_and_unknown_when_any_part_is_silent():
+    from common.mistral_ocr import _sum_billed
+
+    assert _sum_billed([3, 2]) == 5
+    assert _sum_billed([3, None]) is None
+    assert _sum_billed([]) is None
+
+
+# --- Confidence --------------------------------------------------------------
+
+
+def test_the_request_asks_for_block_confidence():
+    from common.mistral_ocr import OCR_REQUEST_OPTIONS
+
+    assert OCR_REQUEST_OPTIONS["confidence_scores_granularity"] == "block"
+
+
+def test_block_confidence_follows_the_block_and_drops_unknown_fields():
+    scored = block("text", "corps")
+    scored["confidence_scores"] = {
+        "average_content_confidence_score": 0.99,
+        "minimum_content_confidence_score": 0.93,
+        "block_type_confidence_score": 0.92,
+        "word_confidence_scores": [],
+    }
+    first, second = classify_blocks([page(0, [scored, block("text", "sans score")])])
+    assert first.confidence == {
+        "average_content_confidence_score": 0.99,
+        "minimum_content_confidence_score": 0.93,
+        "block_type_confidence_score": 0.92,
+    }
+    assert second.confidence is None
+
+
+def test_low_confidence_pages_use_the_average_and_reader_numbering():
+    from common.mistral_ocr import low_confidence_pages
+
+    pages = [
+        {"index": 0, "confidence_scores": {"average_page_confidence_score": 0.97,
+                                           "minimum_page_confidence_score": 0.31}},
+        {"index": 1, "confidence_scores": {"average_page_confidence_score": 0.72,
+                                           "minimum_page_confidence_score": 0.10}},
+        {"index": 2},
+    ]
+    assert low_confidence_pages(pages, 0.90) == [2]
 
 
 def test_ocr_client_has_a_finite_timeout(monkeypatch):

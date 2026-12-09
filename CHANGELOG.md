@@ -9,6 +9,24 @@ the changelog tells stories.
 
 ## Unreleased
 
+### 2026-12-09 — Mistral OCR: confidence, served-model check, no signed URL
+
+- Checked against the docs and the live API: `mistral-ocr-4-1` is still the
+  latest release (the alias `mistral-ocr-latest` points to it) and
+  `mistralai` 3.11.0 the latest SDK.
+- Requests now ask for `confidence_scores_granularity="block"`, which the
+  README had called unavailable. Accepted live, direct and batched. The
+  publication sidecar (version 2) keeps block and page scores and lists pages
+  under a provisional 0.90 average. The newspaper path sends the same options
+  and ignores the scores.
+- The response's `model` is checked with `check_served_model()`, as for
+  Gemini. A direct run stops; a batch answered by another model is refused
+  whole. Both paths answered `mistral-ocr-4-1` on 2026-12-09.
+- The direct path names the uploaded file by id, as batch lines already did.
+  The endpoint accepts a `file` chunk, so the signed-URL request is gone.
+- Cost lines use `usage_info.pages_processed`, the pages Mistral billed,
+  stored as `pages_billed`.
+
 ### 2026-12-08 — Gemini 4 Neon joins the document tier
 
 - Probed live: MINIMAL a 400; LOW, MEDIUM, HIGH and XHIGH accepted, each

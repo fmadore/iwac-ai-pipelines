@@ -2,9 +2,9 @@
 
 Two pipelines now send PDFs to Mistral's dedicated OCR endpoint — the newspaper
 scans in ``AI_ocr_extraction`` and the scholarly publications in
-``AI_publication_extraction`` — so the Markdown normalisation, the upload /
-signed-URL / cleanup dance, and the oversized-file split live here rather than
-being copied between them.
+``AI_publication_extraction`` — so the Markdown normalisation, the upload and
+cleanup, the served-model check, and the oversized-file split live here rather
+than being copied between them.
 
 What the two pipelines do *not* share is what they keep. A newspaper page's
 running head is furniture; a journal article's page foot is where the footnotes
@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from common.llm_registry import check_served_model
 from common.rate_limiter import RateLimiter, QuotaExhaustedError, is_mistral_quota_exhausted
 from common.retry import retry_with_backoff
 
@@ -76,7 +77,21 @@ OCR_REQUEST_OPTIONS: Dict[str, Any] = {
     "table_format": "html",      # tables survive as markup, not soup
     "extract_header": True,
     "extract_footer": True,
+    # OCR 4.1: every block carries average/minimum content confidence and a
+    # confidence in its own label; every page its average and minimum. Verified
+    # live 2026-12-09 — the SDK accepts "block" since 3.x, and no word-level
+    # array comes back with it.
+    "confidence_scores_granularity": "block",
 }
+
+#: Confidence fields kept from a block or a page. Anything else the API adds
+#: (the per-word array, under another granularity) is not carried along.
+BLOCK_CONFIDENCE_KEYS = (
+    "average_content_confidence_score",
+    "minimum_content_confidence_score",
+    "block_type_confidence_score",
+)
+PAGE_CONFIDENCE_KEYS = ("average_page_confidence_score", "minimum_page_confidence_score")
 
 #: List price of the OCR endpoint, USD per 1,000 pages (mistral.ai/pricing,
 #: checked 2026-11-26). The Batch API bills half.
@@ -296,6 +311,8 @@ class ClassifiedBlock:
     #: kept in the sidecar so the decision stays auditable.
     role: str
     bbox: Optional[Dict[str, int]] = None
+    #: The block's :data:`BLOCK_CONFIDENCE_KEYS`, when the response carried them.
+    confidence: Optional[Dict[str, float]] = None
 
     @property
     def is_kept(self) -> bool:
@@ -355,9 +372,35 @@ def classify_blocks(
             else:
                 role = "body"
 
-            out.append(ClassifiedBlock(index, btype, content, role, bbox))
+            out.append(ClassifiedBlock(
+                index, btype, content, role, bbox,
+                confidence=confidence_fields(block.get("confidence_scores"), BLOCK_CONFIDENCE_KEYS),
+            ))
 
     return out
+
+
+def confidence_fields(scores: Optional[Dict[str, Any]], keys: Sequence[str]) -> Optional[Dict[str, float]]:
+    """The named scores of a block or page, or None when the response has none."""
+    if not scores:
+        return None
+    kept = {key: scores[key] for key in keys if scores.get(key) is not None}
+    return kept or None
+
+
+def low_confidence_pages(pages: Sequence[Dict[str, Any]], threshold: float) -> List[int]:
+    """Page numbers (1-based, as the text's markers) whose average falls below *threshold*.
+
+    The average, not the minimum: one smudged word drags a page's minimum
+    below 0.5 on a clean synthetic page, so the minimum flags everything.
+    """
+    flagged = []
+    for page in pages:
+        scores = confidence_fields(page.get("confidence_scores"), PAGE_CONFIDENCE_KEYS) or {}
+        average = scores.get("average_page_confidence_score")
+        if average is not None and average < threshold:
+            flagged.append(int(page.get("index", 0)) + 1)
+    return flagged
 
 
 def render_plain_text(
@@ -480,6 +523,9 @@ class OcrResult:
     pages_processed: int = 0
     parts: int = 1
     warnings: List[str] = field(default_factory=list)
+    #: What Mistral billed, summed from every part's ``usage_info``; None when
+    #: a part reported nothing, so a cost estimate falls back to the page count.
+    pages_billed: Optional[int] = None
 
 
 class MistralOcrClient:
@@ -517,21 +563,25 @@ class MistralOcrClient:
             return status_code(error) in TRANSIENT_STATUS
         return True
 
-    def _process_part(self, part: PdfPart, name: str) -> List[Dict[str, Any]]:
-        """Upload one part and OCR it, returning raw page dicts.
+    def _process_part(self, part: PdfPart, name: str) -> Tuple[List[Dict[str, Any]], Optional[int]]:
+        """Upload one part and OCR it, returning raw page dicts and the pages billed.
+
+        The uploaded file is named by id, as in a batch line: the endpoint takes
+        a ``file`` chunk directly (verified live 2026-12-09), so no signed URL is
+        fetched and none can expire between a retry and the next.
 
         Raises:
             QuotaExhaustedError: the account quota is dead — the batch should
                 stop rather than burn retries on every remaining document.
+            ServedModelMismatchError: another model answered than the one pinned.
         """
         from mistralai.client.errors import SDKError
 
         uploaded_id: Optional[str] = None
-        signed_url: Optional[str] = None
 
         @retry_with_backoff(max_retries=3, base_delay=5.0, is_retryable=self._is_retryable)
         def _run():
-            nonlocal uploaded_id, signed_url
+            nonlocal uploaded_id
             if uploaded_id is None:
                 uploaded = self.client.files.upload(
                     file={"file_name": name, "content": part.data}, purpose="ocr",
@@ -539,13 +589,11 @@ class MistralOcrClient:
                 if not uploaded or not uploaded.id:
                     raise RuntimeError("File upload returned no id")
                 uploaded_id = uploaded.id
-            if signed_url is None:
-                signed_url = self.client.files.get_signed_url(file_id=uploaded_id).url
 
             self.rate_limiter.wait()
             response = self.client.ocr.process(
                 model=self.model,
-                document={"type": "document_url", "document_url": signed_url},
+                document={"type": "file", "file_id": uploaded_id},
                 **OCR_REQUEST_OPTIONS,
             )
             if not response.pages:
@@ -566,7 +614,10 @@ class MistralOcrClient:
                 except Exception:  # best effort — never mask the real error
                     pass
 
-        return _rebase_pages(response.pages, part.first_page_index)
+        # Checked after the retry loop, not inside it: a reroute is not transient.
+        check_served_model(self.model, getattr(response, "model", None))
+        return (_rebase_pages(response.pages, part.first_page_index),
+                _pages_billed(getattr(response, "usage_info", None)))
 
     # -- public ------------------------------------------------------------
 
@@ -577,20 +628,24 @@ class MistralOcrClient:
             self.logger.info("Split %s into %d parts", pdf_path.name, len(parts))
 
         all_pages: List[Dict[str, Any]] = []
+        billed: List[Optional[int]] = []
         for position, part in enumerate(parts, start=1):
             suffix = f"_part{position}" if len(parts) > 1 else ""
-            all_pages.extend(self._process_part(part, f"{pdf_path.stem}{suffix}.pdf"))
+            pages, part_billed = self._process_part(part, f"{pdf_path.stem}{suffix}.pdf")
+            all_pages.extend(pages)
+            billed.append(part_billed)
 
         return assemble_result(
             all_pages, [(p.first_page_index, p.page_count) for p in parts],
             model=self.model, warnings=_split_warnings(pdf_path, parts),
+            pages_billed=_sum_billed(billed),
         )
 
     # -- batch -------------------------------------------------------------
     #
     # The Batch API bills half the list price and answers within 24 hours.
     # Each PDF (or each part of an oversized one) is uploaded once and named in
-    # the batch by file id rather than by signed URL, so nothing expires while
+    # the batch by file id, as the direct path does, so nothing expires while
     # the job waits in the queue. The manifest ``submit_batch`` returns is all
     # that collecting the results needs, from another process if need be.
 
@@ -738,6 +793,22 @@ def _split_warnings(pdf_path: Path, parts: Sequence[PdfPart]) -> List[str]:
     ]
 
 
+def _pages_billed(usage_info: Any) -> Optional[int]:
+    """``usage_info.pages_processed`` from an SDK object or a batch body dict."""
+    if usage_info is None:
+        return None
+    value = (usage_info.get("pages_processed") if isinstance(usage_info, dict)
+             else getattr(usage_info, "pages_processed", None))
+    return int(value) if value is not None else None
+
+
+def _sum_billed(counts: Sequence[Optional[int]]) -> Optional[int]:
+    """Total of every part's billed pages; None when any part reported none."""
+    if not counts or any(c is None for c in counts):
+        return None
+    return sum(counts)
+
+
 def _rebase_pages(pages: Iterable[Any], first_page_index: int) -> List[Dict[str, Any]]:
     """Page dicts with their index re-based onto the source document.
 
@@ -757,6 +828,7 @@ def assemble_result(
     *,
     model: str,
     warnings: Optional[List[str]] = None,
+    pages_billed: Optional[int] = None,
 ) -> OcrResult:
     """Stitch part pages into one result, refusing anything short of full coverage.
 
@@ -772,6 +844,7 @@ def assemble_result(
         pages_processed=len(pages),
         parts=len(ranges),
         warnings=list(warnings or []),
+        pages_billed=pages_billed,
     )
 
 
@@ -801,6 +874,10 @@ def assemble_batch_results(
     failed, is missing, or came back without every page — so a partial text is
     never handed on. Pages go through the SDK's own response model before being
     dumped, so a batched page is the same dict the direct path builds.
+
+    Raises:
+        ServedModelMismatchError: a line was answered by another model than the
+            manifest's — the whole job is refused, as a direct run would stop.
     """
     from mistralai.client.models import OCRResponse
 
@@ -809,6 +886,7 @@ def assemble_batch_results(
     errors: Dict[str, str] = {}
     for stem, doc in manifest["documents"].items():
         pages: List[Dict[str, Any]] = []
+        billed: List[Optional[int]] = []
         problem: Optional[str] = None
         for part in doc["parts"]:
             line = by_id.get(part["custom_id"])
@@ -817,13 +895,16 @@ def assemble_batch_results(
                 problem = f"{part['custom_id']}: {problem}"
                 break
             response = OCRResponse.model_validate(line["response"]["body"])
+            check_served_model(manifest["model"], response.model)
             pages.extend(_rebase_pages(response.pages, part["first_page_index"]))
+            billed.append(_pages_billed(response.usage_info))
         if problem is None:
             try:
                 results[stem] = assemble_result(
                     pages,
                     [(p["first_page_index"], p["page_count"]) for p in doc["parts"]],
                     model=manifest["model"], warnings=doc.get("warnings"),
+                    pages_billed=_sum_billed(billed),
                 )
                 continue
             except RuntimeError as exc:

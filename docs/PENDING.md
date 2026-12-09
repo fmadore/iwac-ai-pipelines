@@ -134,6 +134,12 @@ articles on 2026-10-23. Left:
   (`minimal` … `xhigh`); `common/README.md` says it accepts only `high` and
   `xhigh`. Probe the OpenRouter route with `serving/probe_reasoning.py` and
   correct whichever is wrong.
+- **Mistral OCR confidence threshold.** `LOW_CONFIDENCE_PAGE_AVERAGE` (0.90)
+  in `AI_publication_extraction/02` was set from two clean synthetic pages
+  (0.96 and 0.98). Calibrate it on the first scanned documents of the backlog:
+  read the lowest-scoring pages, set the value, and re-flag the sidecars from
+  their stored scores. Also confirm on the bill whether block confidence costs
+  more than plain OCR. The test calls were billed one page each.
 
 ## Code changes that need a decision
 
