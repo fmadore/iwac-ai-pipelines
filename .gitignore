@@ -61,9 +61,11 @@ nul
 AI_audio_summary/backups/
 AI_audio_summary/Audio/*
 !AI_audio_summary/Audio/.gitkeep
+# Per-item copies (Audio_<id>/, Transcriptions_<id>/) made for one-off reruns.
+AI_audio_summary/Audio_*/
 AI_audio_summary/temp_converted_audio/
 AI_audio_summary/temp_segments/
-AI_audio_summary/Transcriptions/
+AI_audio_summary/Transcriptions*/
 AI_htr_extraction/OCR_Results/
 AI_htr_extraction/PDF/*
 !AI_htr_extraction/PDF/.gitkeep
