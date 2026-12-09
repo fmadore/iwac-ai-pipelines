@@ -150,3 +150,19 @@ date,action,records,value,status,decided_by,note,source
 2026-12-09,merge,46277 76522,Mouathier Diakité,done,curator via plan,Mouathier Diakité merged into Mattié Diakité,output/diakite_merge_20261209
 2026-12-09,delete,76522,Mouathier Diakité,pending,curator,"merged loser, no links left",output/diakite_merge_20261209
 2026-12-09,delete,76522,Mouathier Diakité,done,curator,deletion confirmed in Omeka,decision_log.py check-deletes
+2026-12-09,split,64662 246266,Ibrahim Koné,done,curator,"Dr Koné Ibrahim, health inspector and hajj commissioner (62361 62696 63829 68239) moved to new 246266; links on 2677 63850 68066 68305 (other men) removed; 73706 76592 62651 61551 77951 kept on the imam",output/splits_cote_d_ivoire_20261209
+2026-12-09,split,23551 246268,Ibrahim Doumbia,done,curator,"Ibrahima Doumbia of the Oumma islamique, hajj organiser 2004 (72235 74683) moved to new 246268; link on 48624 (a worshipper) removed; 24121 72241 kept on the journalist",output/splits_cote_d_ivoire_20261209
+2026-12-09,create,,Europe,rejected,curator,held-back proposal declined: too slight for a record,output/ner_cote_d_ivoire_heldback_20261209
+2026-12-09,create,,Abongoua,rejected,curator,held-back proposal declined: too slight for a record,output/ner_cote_d_ivoire_heldback_20261209
+2026-12-09,create,,Groupe Solidarité,rejected,curator,held-back proposal declined: too slight for a record,output/ner_cote_d_ivoire_heldback_20261209
+2026-12-09,create,,Kouhédougou,rejected,curator,held-back proposal declined: too slight for a record,output/ner_cote_d_ivoire_heldback_20261209
+2026-12-09,create,,Soumane Traoré,rejected,curator,held-back proposal declined: too slight for a record,output/ner_cote_d_ivoire_heldback_20261209
+2026-12-09,create,,Mamadi Ouédraogo,rejected,curator,held-back proposal declined: too slight for a record,output/ner_cote_d_ivoire_heldback_20261209
+2026-12-09,create,,Hamza Bamba,rejected,curator,held-back proposal declined: too slight for a record,output/ner_cote_d_ivoire_heldback_20261209
+2026-12-09,alternative,23483,Fondation Djiguiba,rejected,curator,may be another foundation,output/ner_cote_d_ivoire_heldback_20261209
+2026-12-09,alternative,23671,Jeunesse Étudiante Musulmane,rejected,curator,63448 is a separate Abidjan body,output/ner_cote_d_ivoire_heldback_20261209
+2026-12-09,alternative,23503,Association des Cadres Musulmans de Côte d'Ivoire,rejected,curator,Association and Union may be two bodies,output/ner_cote_d_ivoire_heldback_20261209
+2026-12-09,alternative,75857,Youssouf Mounirou,rejected,curator,too far from Youssoufou Mountaïrou,output/ner_cote_d_ivoire_heldback_20261209
+2026-12-09,alternative,46223,Gbema Fofana,rejected,curator,article is about a woman; record not confirmed,output/ner_cote_d_ivoire_heldback_20261209
+2026-12-09,split,62180 246521,Mamadou Coulibaly,done,curator,62180 is the CES president (91 of 96 articles); links on 48910 (Issia sous-préfet) and 62248 (Treichville organiser) removed; 246521 Korhogo conseil général deputy created,output/splits_cote_d_ivoire_20261209
+2026-12-09,create,246524 246527 246530 246533 246537 246540 246544 246547 246550 246553 246557 246560 246563 246567 246571,namesakes,done,curator,"Haiku namesake check: Abdoulaye Koné (PDCI), Adama Touré x2, Moussa Traoré x2, Lanciné Cissé x2, Mamadou Méité x2, Amadou Ouattara x2, Amadou Diakité (CERICI Korhogo), Brahima Traoré x2, Brahima Koné (Korékipra); 46402 74723 46604 linked to 243419, 74560 to 64662",output/splits_cote_d_ivoire_20261209

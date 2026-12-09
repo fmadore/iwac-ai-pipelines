@@ -36,8 +36,24 @@ the changelog tells stories.
   articles, then `03` wrote 321 spatial and 804 subject links on 831
   articles (`AI_NER/output/_pre_write_ner_links_20261209T164737Z_a1fe9bfa.jsonl`).
   One match the split had removed (48301 → 64662) was taken out of the
-  checked CSV by hand before the write. Medium-confidence proposals and eight
-  possible duplicates wait for the curator in the propositions workbook.
+  checked CSV by hand before the write.
+- The held-back proposals, decided by the curator
+  (`AI_authority_curation/output/ner_cote_d_ivoire_heldback_20261209/`): 53
+  records created and 30 alternatives added. Two more splits from the
+  leftovers: Dr Ibrahim Koné (246266, from 64662) and Ibrahima Doumbia
+  (246268, from 23551); Kémé Brahima / Kémé Brama recorded as alternatives on
+  23551.
+- Eleven common names the curator held back were read by Haiku against the
+  full articles (`AI_NER/output/leftovers_cote_d_ivoire/namesakes/`): 16
+  records created, each a different man under the same plain title told
+  apart by its description (Mamadou Coulibaly of Korhogo, two Adama Tourés,
+  two Moussa Traorés…), plus links to three existing records and two
+  removed from Mamadou Coulibaly 62180
+  (`AI_authority_curation/output/splits_cote_d_ivoire_20261209/namesakes_fix.py`).
+- Third `02` + context check + `03`: 66 spatial and 281 subject links on 310
+  articles (`AI_NER/output/_pre_write_ner_links_20261209T203223Z_06223517.jsonl`).
+  Before the write every article a split or unlink had taken from a record
+  was checked against the CSV; one (48910 → 62180) came out.
 
 ### 2026-12-09 — Mistral OCR: confidence, served-model check, no signed URL
 
