@@ -54,6 +54,16 @@ the changelog tells stories.
   articles (`AI_NER/output/_pre_write_ner_links_20261209T203223Z_06223517.jsonl`).
   Before the write every article a split or unlink had taken from a record
   was checked against the CSV; one (48910 → 62180) came out.
+- 2026-12-10: the 58 "À trancher" cases left in the workbook, re-read by Haiku
+  on the full articles (`AI_NER/output/leftovers_cote_d_ivoire/a_trancher/`).
+  Haiku matched a name to any record without a description, so every proposed
+  match was checked against the articles the record already held; 14 were
+  refused (an architect sent to the COSIM imam, the 2010–2011 crisis to a
+  stub about Benin 2019, a minister of Justice to a byline). Written
+  (`AI_authority_curation/output/a_trancher_cote_d_ivoire_20261210/`): 46
+  links to 25 existing records, alternatives on 16, 11 records created, one
+  footballer interview taken off Youssouf Fofana 62192; 20 dropped and 6 held
+  for the curator in `decisions.csv`.
 
 ### 2026-12-09 — Mistral OCR: confidence, served-model check, no signed URL
 
