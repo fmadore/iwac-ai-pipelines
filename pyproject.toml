@@ -43,7 +43,7 @@ classifiers = [
 dependencies = [
     # AI provider SDKs — pinned to a major version: these break routinely
     # 2.x and 3.x each broke only the Interactions API; generate_content is
-    # unchanged. 3.x sends Interactions to v1, where gemini-3.5-transcribe is a
+    # unchanged. 3.x sends Interactions to v1, where gemini-transcribe-1 is a
     # 404, so AI_audio_summary/02c asks for v1beta. The floor is 3.3 for the
     # XHIGH thinking level (Gemini 4 Hydrogen).
     "google-genai>=3.3,<4",

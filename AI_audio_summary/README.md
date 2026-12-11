@@ -1,6 +1,6 @@
 # Audio Transcription
 
-Transcribe audio and video recordings using Google Gemini 3.5 Transcribe,
+Transcribe audio and video recordings using Google Gemini Transcribe 1,
 Google Gemini, or Mistral Voxtral.
 
 ## Why This Tool?
@@ -15,9 +15,9 @@ Omeka S or local files → Download media → AI transcription → Update databa
 
 1. **Download** (`01_omeka_media_downloader.py`): Fetch audio/video from Omeka S
 2. **Transcribe**: Generate transcripts using one of:
-   - `02c_AI_transcribe_audio_gemini_transcribe.py` — **Google Gemini 3.5
-     Transcribe** (dedicated speech-to-text; word timestamps and speaker labels).
-     The default for verbatim work.
+   - `02c_AI_transcribe_audio_gemini_transcribe.py` — **Google Gemini Transcribe
+     1** (dedicated speech-to-text; word timestamps, detected languages, custom
+     vocabulary, and speaker labels). The default for verbatim work.
    - `02_AI_transcribe_audio.py` — Google Gemini (prompt-based, multimodal). The
      only route to translation and Hausa segmentation.
    - `02b_AI_transcribe_audio_voxtral.py` — Mistral Voxtral (dedicated transcription model with diarization)
@@ -49,34 +49,35 @@ Or process local files by placing them in `Audio/` and running step 2.
 
 ## Provider Comparison
 
-| Feature | Gemini 3.5 Transcribe (`02c_`) | Gemini (`02_`) | Voxtral (`02b_`) |
-|---------|-------------------------------|---------------|-------------------|
+| Feature | Gemini Transcribe 1 (`02c_`) | Gemini (`02_`) | Voxtral (`02b_`) |
+|---------|------------------------------|---------------|-------------------|
 | **Approach** | Dedicated speech-to-text | Prompt-based multimodal | Dedicated transcription model |
 | **Prompt** | **None accepted** (hard 400) | Any file in `prompts/` | None |
-| **Speaker diarization** | Native, up to 8 speakers | Via prompt instructions | Native `--no-diarize` toggle |
-| **Timestamps** | Word-level, in a JSON sidecar | Asked for in the prompt | Segment-level, JSON sidecar |
-| **Language selection** | 82 BCP-47 locales, validated locally | Via prompt (any language) | `--language` flag (en, fr, de, ha, sw) |
-| **Max audio length** | 30 min with timestamps, 1 h without | Up to 9.5 h per request (Files API); 20-min segments by default | Up to 3 hours per request |
-| **Audio splitting** | Automatic above the cap | Optional (`--split`, 20-min segments) | Not needed |
+| **Speaker diarization** | Native, up to 8 speakers (≤ 15 min) | Via prompt instructions | Native `--no-diarize` toggle |
+| **Timestamps** | Word-level (up to 8 h), JSON sidecar | Asked for in the prompt | Segment-level, JSON sidecar |
+| **Custom vocabulary** | Up to 1,000 terms (`--custom-vocabulary`) | Via prompt | None |
+| **Language selection** | 86 BCP-47 locales, validated locally | Via prompt (any language) | `--language` flag (en, fr, de, ha, sw) |
+| **Max audio length** | 15 min with diarization, 8 h without | Up to 9.5 h per request (Files API); 20-min segments by default | Up to 3 hours per request |
+| **Audio splitting** | Automatic above the cap (15-min default) | Optional (`--split`, 20-min segments) | Not needed |
 | **Transcription modes** | Verbatim (default) or `--smart` | Multiple prompts (verbatim, translation, segmentation) | Single mode (verbatim) |
-| **Output files** | `.txt` + `.json` (word timings) | `.txt` only | `.txt` + `.json` (with timestamps) |
-| **Cost** | $0.003/min in + $0.002/min out (~$0.30/hour) | ~$0.50-15/hour depending on model | $0.003/min (~$0.18/hour) |
+| **Output files** | `.txt` + `.json` (word timings + language) | `.txt` only | `.txt` + `.json` (with timestamps) |
+| **Cost** | $1.25/1M audio in + $7.50/1M out (~$0.19/hour) | ~$0.50-15/hour depending on model | $0.003/min (~$0.18/hour) |
 
-**Use Gemini 3.5 Transcribe** for transcription of French, Hausa, Arabic or
-English. It is the only route here that gives word-level timings, and its
-speaker labels come from a diarizer rather than from asking a chat model to
-notice speaker changes.
+**Use Gemini Transcribe 1** for transcription of French, Hausa, Arabic or
+English. It is the only route here that gives force-aligned word-level timings,
+and its speaker labels come from a diarizer rather than from asking a chat
+model to notice speaker changes.
 
 **Use Gemini** when you need translation into French or English, Hausa
 segmentation, a custom prompt, or a language `02c_` has no locale for — which,
 in this collection, is most of the local ones.
 
-**Use Voxtral** for a recording between one and three hours that you would
-rather not split.
+**Use Voxtral** for a multi-speaker recording between 15 minutes and 3 hours
+that you want diarized without splitting.
 
 ## Language coverage — read this before choosing `02c_`
 
-`gemini-3.5-transcribe` documents 82 BCP-47 locales. Set against the thirteen
+`gemini-transcribe-1` documents 86 BCP-47 locales. Set against the thirteen
 languages catalogued in this collection (`LANGUAGE_LABELS_BY_CODE` in
 `common/iwac_config.py`):
 
@@ -105,9 +106,9 @@ switches when speakers code-switch.
 | | verbatim (default) | smart (`--smart`) |
 |---|---|---|
 | Output | word for word, fillers kept | disfluencies removed, auto-formatted |
-| Word timestamps | yes | **rejected** (400) |
-| Speaker labels | yes | **rejected** (400) |
-| Cap per request | 30 min | 1 hour |
+| Word timestamps | yes (up to 8 h without diarization) | **rejected** (400) |
+| Speaker labels | yes (up to 15 min) | **rejected** (400) |
+| Cap per request | 15 min (diarized) / 8 h (`--no-diarize`) | 8 hours |
 
 The two are mutually exclusive at the API, so `--smart` combined with either
 option fails at start-up rather than after the upload.
@@ -168,52 +169,33 @@ Select mode interactively or edit prompt files in `prompts/`.
 
 ## Model Selection
 
-### Gemini 3.5 Transcribe
+### Gemini Transcribe 1
 
 | Model | Cap per request | Diarization | Cost |
 |-------|-----------------|-------------|------|
-| `gemini-3.5-transcribe` | 30 min (timestamps on), 1 h (smart) | Yes, up to 8 speakers | $0.003/min in + $0.002/min out |
+| `gemini-transcribe-1` | 15 min (diarized), 8 h (`--no-diarize` or `--smart`) | Yes, up to 8 speakers | $1.25/1M audio in + $7.50/1M out (~$0.19/hour) |
 
-Speaker attribution beyond two voices is documented as experimental. The model
-id is pinned rather than rolling, which is what lets step 03 stamp it: authority
-item 113077, registered in `AI_MODEL_ITEMS` as `gemini-3.5-transcribe`.
+Speaker attribution for three or more voices is documented as experimental.
+The model id is pinned rather than rolling, which is what lets step 03 stamp
+it: authority item 247229, registered in `AI_MODEL_ITEMS` as
+`gemini-transcribe-1` (its predecessor `gemini-3.5-transcribe`, item 113077,
+stays registered for earlier transcripts).
 
-#### The limit that actually binds is tokens per minute
+Pass `--custom-vocabulary "Ouagadougou,Tijaniyya"` (or `--custom-vocabulary @vocab.txt`)
+to bias recognition toward up to 1,000 domain terms, proper nouns or acronyms.
 
-Not requests. Measured against the live API on 2026-08-27:
+#### Rate limits and throttling
 
-| | |
-|---|---|
-| Audio input rate | **~1,500 tokens per minute of runtime** (a 20-min segment = 30,000 tokens) |
-| Preview-tier cap | **10,000 input tokens per minute** (`generate_content_paid_tier_input_token_count`) |
-| So one request should stay under | **~6.5 minutes of audio** |
-| And throughput tops out around | **6.7 audio-minutes per wall-clock minute** |
+Audio input is metered at 25 tokens per second (~1,500 tokens per minute).
+`gemini-transcribe-1` GA raises the Tier 1 allowance to **1,000,000 input
+tokens per minute** (150 RPM, 1,500 RPD), removing the 10,000 TPM preview
+bottleneck that previously throttled `gemini-3.5-transcribe` between every
+segment.
 
-**This is a rate limit, not a request limit, and the difference matters.** A
-20-minute segment is 30,000 tokens — three minutes of allowance — and the API
-takes it, then makes the *next* request wait. So chopping the audio finer buys
-nothing: throughput is 10,000 tokens a minute however it is split, and on the
-152-hour deposited corpus that ceiling implies roughly **23 hours of API time**
-whatever the segment size.
-
-Smaller segments do cost something. Speaker identity does not survive a
-boundary, so an 11-way split of one 65-minute sermon produced **16 unlinkable
-speaker sets** where a 4-way split produces 4. Segments are therefore sized to
-the per-request cap, not to the token budget, and splitting triggers on the cap:
-under it, one request always beats several.
-
-What handles the throttle is `common/rate_limiter.retry_delay_seconds()` — the
-429 names its own wait, and `02c` sleeps it, reusing the upload it already made
-rather than sending the audio again. `--rpm` cannot help: it meters requests,
-and the cap counts tokens.
-
-The 429 that reports this says *"You exceeded your current quota, please check
-your plan and billing details"* — word for word what an exhausted daily quota
-says — and differs only by carrying `Please retry in 23.3s`. That delay is what
-`common/rate_limiter.retry_delay_seconds()` reads, and why a throttle no longer
-stops a run: before it existed, this failure killed an 82-minute transcription
-at its second segment and reported it as quota exhaustion. A genuine daily quota
-still stops the run and saves what completed.
+If a tier's per-minute limit is still hit, `02c_` reads the stated wait from
+the 429 via `common/rate_limiter.retry_delay_seconds()` and sleeps it, reusing
+the upload it already made rather than re-sending the audio. A genuine daily
+quota exhaustion still stops the run and saves what completed.
 
 ### Gemini
 
@@ -236,16 +218,22 @@ Supports 13 languages. Language can be auto-detected or specified explicitly.
 
 ## Long Audio Handling
 
-### Gemini 3.5 Transcribe
+### Gemini Transcribe 1
 
-Splitting is automatic and not optional: 30 minutes is a hard per-request limit
-whenever timestamps or diarization are on. Anything longer is cut into
-`--segment-minutes` pieces (default 20, clamped to whatever the active cap
+When speaker diarization is enabled (the default), 15 minutes is a hard
+per-request limit. Anything longer is split automatically into
+`--segment-minutes` pieces (default 15, clamped to whatever the active cap
 allows) before upload, and a file whose duration cannot be probed is split
 rather than gambled with.
 
-Two things are then corrected client-side, because the API restarts both in
-every request:
+With `--no-diarize` or `--smart`, a single request handles up to **8 hours**
+(including word-level timestamps in verbatim mode). Any undiarized request over
+15 minutes is submitted asynchronously with `background=True` and polled via
+`client.interactions.get(..., api_version="v1beta")` until completion so
+multi-hour recordings do not hit the synchronous HTTP timeout.
+
+When a file is split, two things are corrected client-side because the API
+restarts both in every request:
 
 - **Word offsets are shifted** by each segment's start position, so the sidecar
   reports positions in the whole recording rather than three transcripts that
@@ -294,7 +282,8 @@ points at an Omeka authority item, and some of the models here have none:
 
 | Header | Annotated as | Why |
 |---|---|---|
-| `Google gemini-3.5-transcribe` | Gemini 3.5 Transcribe | Pinned release, item 113077 |
+| `Google gemini-transcribe-1` | Gemini Transcribe 1 | Pinned release, item 247229 (the `02c_` default) |
+| `Google gemini-3.5-transcribe` | Gemini 3.5 Transcribe | Item 113077, kept for earlier `02c_` transcripts |
 | `Google gemini-3.8-flash` | Gemini 3.8 Flash | Pinned release, item 195175 |
 | `Google gemini-4-hydrogen` | Gemini 4 Hydrogen | Pinned release, item 217961 |
 | `Google gemini-4-carbon` | Gemini 4 Carbon | Pinned release, item 217963 |
@@ -322,7 +311,7 @@ and run the step once per folder.
 
 ## Output Format
 
-### Gemini 3.5 Transcribe
+### Gemini Transcribe 1
 
 Two files per recording, as with Voxtral.
 
@@ -330,11 +319,12 @@ Two files per recording, as with Voxtral.
 
 ```
 Transcription of: entretien_2024.wav
-Generated using: Google gemini-3.5-transcribe
+Generated using: Google gemini-transcribe-1
 Mode: verbatim
 Language: fr-FR
 Timestamps: ON
 Diarization: ON
+Detected Languages: fr
 ==================================================
 
 [Speaker spk:0]
@@ -357,7 +347,7 @@ produced them:
 ```json
 {
   "file": "entretien_2024.wav",
-  "model": "gemini-3.5-transcribe",
+  "model": "gemini-transcribe-1",
   "mode": "verbatim",
   "language_codes": ["fr-FR"],
   "timestamps": true,
@@ -367,10 +357,11 @@ produced them:
   "text": "[Speaker spk:0]
 Bonjour, je m'appelle Fatoumata Traoré...",
   "words": [
-    {"text": "Bonjour,", "speaker": "spk:0", "start": 0.1, "end": 1.0},
-    {"text": "je", "speaker": "spk:0", "start": 1.0, "end": 1.2}
+    {"text": "Bonjour,", "speaker": "spk:0", "start": 0.1, "end": 1.0, "language_code": "fr"},
+    {"text": "je", "speaker": "spk:0", "start": 1.0, "end": 1.2, "language_code": "fr"}
   ],
-  "speakers": ["spk:0", "spk:1"]
+  "speakers": ["spk:0", "spk:1"],
+  "detected_languages": ["fr"]
 }
 ```
 
@@ -459,9 +450,9 @@ Thank you for having me. I'm happy to be here...
 
 **Overlapping speech**: Voxtral typically transcribes one speaker when speech overlaps.
 
-**API constraints**: Voxtral's `language` and `timestamp_granularities` parameters are mutually exclusive — when a specific language is set, segment timestamps are disabled. Gemini 3.5 Transcribe's `smart` mode is likewise incompatible with timestamps and diarization.
+**API constraints**: Voxtral's `language` and `timestamp_granularities` parameters are mutually exclusive — when a specific language is set, segment timestamps are disabled. Gemini Transcribe 1's `smart` mode is likewise incompatible with timestamps and diarization, and diarization caps requests at 15 minutes.
 
-**No prompt on `02c_`**: `gemini-3.5-transcribe` rejects a system instruction outright (`400 Developer instruction is not enabled for this model`). Translation, Hausa segmentation and any custom mode therefore stay on `02_`, which is a multimodal chat model and can be told what to do.
+**No prompt on `02c_`**: `gemini-transcribe-1` rejects a system instruction outright (`400 Developer instruction is not enabled for this model`). Translation, Hausa segmentation and any custom mode therefore stay on `02_`, which is a multimodal chat model and can be told what to do.
 
 **Local languages on `02c_`**: Mooré, Dioula, Ewé, Kabyè and Dendi have no locale, and the API will not say so — see *Language coverage* above.
 

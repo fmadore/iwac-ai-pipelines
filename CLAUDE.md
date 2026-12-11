@@ -190,21 +190,20 @@ errors with `is_quota_exhausted()` so daily-quota exhaustion raises
 transient 429.
 
 **A dedicated ASR model is not a small chat model, and its guardrails are yours.**
-`gemini-3.5-transcribe` (`AI_audio_summary/02c`) is reached through the
-Interactions API — `client.interactions.create()`, not `generate_content()` — and
-three of its properties are only discoverable by asking it. It rejects a system
-instruction outright (`400 Developer instruction is not enabled for this model`),
-so no `prompts/` mode applies to it and none should be offered. It rejects the
-`minimal` thinking level every other pipeline here asks for (`Allowed values are:
-low, high`), which is one more reason to send no `thinking_level` at all rather
-than to branch on a model name. And it **accepts any BCP-47 code in
-`language_codes` without validating it** — `mos-BF` and `dyu-CI` were both
-accepted and answered normally — so asserting a language the model cannot hear
-returns a fluent transcript rather than an error. The supported-locale list is
-therefore checked client-side in `02c`, and that check is load-bearing: the
-output of a wrong one goes into `bibo:content` as collection full text and nothing
-downstream can distinguish it from a real transcript. Verify such a claim against
-the live API before writing it down, as `serving/`'s reasoning-level probe does.
+`gemini-transcribe-1` (`AI_audio_summary/02c`, replacing `gemini-3.5-transcribe`)
+is reached through the Interactions API — `client.interactions.create(..., api_version="v1beta")`,
+not `generate_content()` — and three of its properties are only discoverable by
+asking it. It rejects a system instruction outright (`400 Developer instruction
+is not enabled for this model`), so no `prompts/` mode applies to it and none
+should be offered. Thinking is not supported, so send no `thinking_level` at
+all. And it **accepts any BCP-47 code in `language_codes` without validating
+it** — `mos-BF` was accepted and answered normally — so asserting a language
+the model cannot hear returns a fluent transcript rather than an error. The
+supported-locale list (86 locales) is therefore checked client-side in `02c`,
+and that check is load-bearing: the output of a wrong one goes into
+`bibo:content` as collection full text and nothing downstream can distinguish
+it from a real transcript. Verify such a claim against the live API before
+writing it down, as `serving/`'s reasoning-level probe does.
 
 ## Omeka gotchas
 

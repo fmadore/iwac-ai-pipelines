@@ -205,13 +205,14 @@ AI_MODEL_ITEMS: Dict[str, Dict] = {
     # the reference corpus carry no provenance annotation at all.
     "mistral-ocr-4-1": {"item_id": 111889, "display_title": "Mistral OCR 4.1"},
     # Also not an LLM registry key, and for the same reason as Mistral's OCR
-    # endpoint: ``gemini-3.5-transcribe`` is a dedicated speech-to-text model
-    # reached through the Interactions API, not a chat model — it rejects a
-    # system instruction outright ("Developer instruction is not enabled for
-    # this model"), so there is nothing for ``llm_provider`` to route. The key
-    # mirrors the item's ``dcterms:alternative``. Created 2026-08-27 for
-    # ``AI_audio_summary/02c``; the audio pipeline stamped no transcription
-    # provenance at all before it.
+    # endpoint: Gemini's dedicated speech-to-text models are reached through
+    # the Interactions API, not as chat models — they reject a system
+    # instruction outright ("Developer instruction is not enabled for this
+    # model"), so there is nothing for ``llm_provider`` to route. Each key
+    # mirrors the item's ``dcterms:alternative``. ``gemini-transcribe-1``
+    # (created 2026-12-11) replaced ``gemini-3.5-transcribe`` (created
+    # 2026-08-27, kept for existing transcripts) in ``AI_audio_summary/02c``.
+    "gemini-transcribe-1": {"item_id": 247229, "display_title": "Gemini Transcribe 1"},
     "gemini-3.5-transcribe": {"item_id": 113077, "display_title": "Gemini 3.5 Transcribe"},
     # Created 2026-11-14 for the models brought over from Kalamu. The three
     # Mistral-hosted open models are keyed on that route (``-mistral``); the

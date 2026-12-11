@@ -1,4 +1,4 @@
-"""Tests for the Gemini 3.5 Transcribe audio transcriber (``AI_audio_summary/02c``).
+"""Tests for the Gemini Transcribe 1 audio transcriber (``AI_audio_summary/02c``).
 
 Every guard here corresponds to something the live API does *not* guard. The
 model accepts unsupported locales without complaint, returns word offsets as
@@ -60,17 +60,18 @@ def bare(**attrs):
     return worker
 
 
-def word_annotation(text, speaker=None, start=None, end=None):
+def word_annotation(text, speaker=None, start=None, end=None, language_code=None):
     annotation = MagicMock()
     annotation.type = "word_info"
     annotation.text = text
     annotation.speaker = speaker
     annotation.start_offset = start
     annotation.end_offset = end
+    annotation.language_code = language_code
     return annotation
 
 
-def interaction_with(annotations, output_text=""):
+def interaction_with(annotations, output_text="", model="gemini-transcribe-1", status="completed"):
     content = MagicMock()
     content.annotations = annotations
     step = MagicMock()
@@ -78,6 +79,8 @@ def interaction_with(annotations, output_text=""):
     result = MagicMock()
     result.steps = [step]
     result.output_text = output_text
+    result.model = model
+    result.status = status
     return result
 
 
@@ -104,6 +107,8 @@ def test_hausa_and_french_are_supported():
     """The two locales that make this model worth using on IWAC material."""
     assert "ha-NG" in transcribe.SUPPORTED_LOCALES
     assert "fr-FR" in transcribe.SUPPORTED_LOCALES
+    assert {"ceb", "en-AU", "es-419", "fr-CA"} <= transcribe.SUPPORTED_LOCALES
+    assert len(transcribe.SUPPORTED_LOCALES) == 86
 
 
 def test_iwac_language_map_never_claims_an_unsupported_locale():
@@ -179,10 +184,31 @@ def test_language_codes_are_omitted_when_auto_detecting():
     assert build(language_codes=["fr-FR"])._transcription_config()["language_codes"] == ["fr-FR"]
 
 
+def test_custom_vocabulary_is_sent_when_provided_and_capped_at_1000():
+    assert "custom_vocabulary" not in build()._transcription_config()
+    worker = build(custom_vocabulary=["Ouagadougou", "IWAC", "Ouagadougou", " "])
+    assert worker._transcription_config()["custom_vocabulary"] == ["Ouagadougou", "IWAC"]
+
+    too_many = [f"term{i}" for i in range(transcribe.MAX_CUSTOM_VOCABULARY_TERMS + 1)]
+    with pytest.raises(ValueError, match="1000"):
+        build(custom_vocabulary=too_many)
+
+
+def test_resolve_custom_vocabulary_accepts_list_or_file(tmp_path):
+    assert transcribe.resolve_custom_vocabulary(None) == []
+    assert transcribe.resolve_custom_vocabulary("Ouagadougou, Bobo-Dioulasso, Ouagadougou") == [
+        "Ouagadougou", "Bobo-Dioulasso",
+    ]
+    vocab_file = tmp_path / "vocab.txt"
+    vocab_file.write_text("# comment\nOuagadougou\n\nTijaniyya\nOuagadougou\n", encoding="utf-8")
+    assert transcribe.resolve_custom_vocabulary(f"@{vocab_file}") == ["Ouagadougou", "Tijaniyya"]
+
+    with pytest.raises(ValueError, match="not found"):
+        transcribe.resolve_custom_vocabulary(f"@{tmp_path / 'missing.txt'}")
+
+
 def test_no_temperature_or_thinking_level_is_sent():
-    """Both are vendor territory, and this model rejects the ``minimal`` thinking
-    level every other pipeline here asks for (``Allowed values are: low, high``).
-    """
+    """Both are vendor territory, and thinking is not supported on this model."""
     config = build()._transcription_config()
     assert "temperature" not in config
     assert "thinking_level" not in config
@@ -192,29 +218,23 @@ def test_no_temperature_or_thinking_level_is_sent():
 # The cap, and the splitting it forces
 # ---------------------------------------------------------------------------
 
-def test_annotations_halve_the_request_cap():
-    assert build().cap_seconds == 30 * 60
-    assert smart().cap_seconds == 60 * 60
+def test_diarization_sets_the_15_minute_cap_and_undiarized_allows_8_hours():
+    assert build().cap_seconds == 15 * 60
+    assert build(diarize=False, timestamps=True).cap_seconds == 8 * 60 * 60
+    assert smart().cap_seconds == 8 * 60 * 60
 
 
 def test_segment_length_is_clamped_to_the_cap():
-    """A 45-minute segment cannot be sent when the cap is 30 minutes; silently
-    accepting it would fail after the upload rather than before it.
+    """A 30-minute segment cannot be sent when diarization caps requests at 15 min;
+    silently accepting it would fail after the upload rather than before it.
     """
-    assert build(segment_minutes=45).segment_minutes == 30
+    assert build(segment_minutes=30).segment_minutes == 15
     assert smart(segment_minutes=45).segment_minutes == 45
 
 
-def test_the_default_segment_is_not_sized_to_the_token_budget():
-    """Briefly it was, and that was a misreading: the 10,000-tokens-per-minute
-    cap is a rate limit, not a request limit. A 20-minute segment is 30,000
-    tokens and the API takes it, then makes the next request wait — so
-    throughput is the same however the audio is chopped, while every extra
-    boundary costs speaker continuity. Splitting one 65-minute sermon 11 ways
-    produced 16 unlinkable speaker sets against 4 for a 4-way split.
-    """
-    budget_sized = transcribe.INPUT_TOKEN_BUDGET_PER_MINUTE // transcribe.AUDIO_TOKENS_PER_MINUTE
-    assert transcribe.DEFAULT_SEGMENT_MINUTES > budget_sized
+def test_default_segment_matches_the_diarized_cap():
+    """Default runs enable diarization, which caps requests at 15 minutes."""
+    assert transcribe.DEFAULT_SEGMENT_MINUTES == 15
     assert build().segment_minutes == transcribe.DEFAULT_SEGMENT_MINUTES
 
 
@@ -223,29 +243,27 @@ def test_file_inside_the_cap_is_not_split():
     diarization, and the same tokens either way.
     """
     worker = build()
-    with patch.object(transcribe, "probe_duration_seconds", return_value=25 * 60.0):
+    with patch.object(transcribe, "probe_duration_seconds", return_value=12 * 60.0):
         paths, duration = worker._segment_paths(Path("short.mp3"))
     assert paths == [Path("short.mp3")]
-    assert duration == 25 * 60.0
+    assert duration == 12 * 60.0
 
 
 def test_a_file_over_the_cap_is_split_into_segment_sized_pieces():
-    """The cap is the trigger, not the token budget. A 40-minute file inside
-    smart mode's 1-hour cap goes whole: splitting it would cost two speaker
-    namespaces and save nothing, because the same 60,000 tokens are metered
-    either way.
+    """Without diarization, recordings up to 8 hours go whole; over 8 hours
+    they are split into segment-sized pieces.
     """
-    worker = smart(segment_minutes=20)
+    worker = smart(segment_minutes=60)
     assert 40 * 60 < worker.cap_seconds
     with patch.object(transcribe, "probe_duration_seconds", return_value=40 * 60.0):
         paths, _ = worker._segment_paths(Path("long.mp3"))
     assert paths == [Path("long.mp3")]
 
-    with patch.object(transcribe, "probe_duration_seconds", return_value=90 * 60.0), \
+    with patch.object(transcribe, "probe_duration_seconds", return_value=9 * 3600.0), \
             patch.object(transcribe, "split_audio_file", return_value=[Path("a"), Path("b")]) as split:
         paths, _ = worker._segment_paths(Path("longer.mp3"))
     assert paths == [Path("a"), Path("b")]
-    assert split.call_args[0][2] == 20
+    assert split.call_args[0][2] == 60
 
 
 def test_unknown_duration_is_split_rather_than_gambled_with():
@@ -304,9 +322,20 @@ def test_speakers_are_namespaced_per_segment():
 def test_non_word_annotations_are_ignored():
     citation = MagicMock()
     citation.type = "url_citation"
-    result = interaction_with([citation, word_annotation("mot", start="0s", end="1s")])
+    result = interaction_with([citation, word_annotation("mot", start="0s", end="1s", language_code="fr")])
     words = transcribe.GeminiTranscribeTranscriber._collect_words(result, 0, None)
     assert [w["text"] for w in words] == ["mot"]
+    assert words[0]["language_code"] == "fr"
+
+
+def test_detected_languages_are_recorded_in_payload():
+    worker = build()
+    words = [
+        {"text": "Bonjour", "speaker": "spk:0", "start": 0.1, "end": 0.5, "language_code": "fr"},
+        {"text": "sannu", "speaker": "spk:0", "start": 0.6, "end": 1.0, "language_code": "ha"},
+    ]
+    payload = worker._build_payload(Path("a.mp3"), "Bonjour sannu", words, 2.0, 1)
+    assert payload["detected_languages"] == ["fr", "ha"]
 
 
 def test_turns_group_consecutive_words_by_speaker():
@@ -426,17 +455,59 @@ def test_uploads_are_deleted_even_when_the_request_fails():
     delete.assert_called_once_with(worker.client, uploaded)
 
 
+def test_long_undiarized_file_uses_background_polling():
+    worker = build(diarize=False, timestamps=True)
+    pending = MagicMock(id="int_123", status="in_progress")
+    done = interaction_with([], "long transcript")
+    done.id = "int_123"
+    worker.rate_limiter = MagicMock()
+    uploaded = MagicMock(uri="https://files/abc", mime_type="audio/mp3")
+    worker.client.interactions.create.return_value = pending
+    worker.client.interactions.get.return_value = done
+
+    with patch.object(worker, "_segment_paths", return_value=([Path("two_hours.mp3")], 7200.0)), \
+            patch.object(transcribe, "upload_and_wait_active", return_value=uploaded), \
+            patch.object(transcribe, "delete_uploaded_file") as delete, \
+            patch.object(transcribe, "cleanup_temp_segments"), \
+            patch.object(transcribe.time, "sleep"):
+        text, payload = worker.transcribe_audio(Path("two_hours.mp3"))
+
+    assert text == "long transcript"
+    assert payload["model"] == "gemini-transcribe-1"
+    create_kwargs = worker.client.interactions.create.call_args.kwargs
+    assert create_kwargs["background"] is True
+    assert create_kwargs["api_version"] == "v1beta"
+    worker.client.interactions.get.assert_called_once_with(id="int_123", api_version="v1beta")
+    delete.assert_called_once_with(worker.client, uploaded)
+
+
+def test_served_model_mismatch_stops_immediately_without_retrying():
+    from common.rate_limiter import ServedModelMismatchError
+
+    worker = build()
+    worker.rate_limiter = MagicMock()
+    uploaded = MagicMock(uri="https://files/abc", mime_type="audio/mp3")
+    worker.client.interactions.create.return_value = interaction_with([], "hi", model="gemini-transcribe-2")
+    with patch.object(transcribe, "upload_and_wait_active", return_value=uploaded), \
+            patch.object(transcribe, "delete_uploaded_file") as delete, \
+            pytest.raises(ServedModelMismatchError):
+        worker._create_interaction(Path("a.mp3"), max_retries=3)
+    assert worker.client.interactions.create.call_count == 1
+    delete.assert_called_once_with(worker.client, uploaded)
+
+
 def test_a_failed_upload_is_retried_before_anything_is_deleted():
     worker = build()
     worker.rate_limiter = MagicMock()
     uploaded = MagicMock()
-    worker.client.interactions.create.return_value = "interaction"
+    interaction = interaction_with([], "ok")
+    worker.client.interactions.create.return_value = interaction
     with patch.object(transcribe, "upload_and_wait_active",
                       side_effect=[RuntimeError("upload died"), uploaded]) as upload, \
             patch.object(transcribe, "is_quota_exhausted", return_value=False), \
             patch.object(transcribe, "delete_uploaded_file") as delete, \
             patch.object(transcribe.time, "sleep"):
-        assert worker._create_interaction(Path("a.mp3"), max_retries=2) == "interaction"
+        assert worker._create_interaction(Path("a.mp3"), max_retries=2) == interaction
     assert upload.call_count == 2
     delete.assert_called_once_with(worker.client, uploaded)
 
@@ -451,8 +522,9 @@ def test_the_model_has_an_authority_item_to_be_annotated_with():
     """
     from common.iwac_config import AI_MODEL_ITEMS
 
+    assert transcribe.MODEL == "gemini-transcribe-1"
     assert transcribe.MODEL in AI_MODEL_ITEMS
-    assert AI_MODEL_ITEMS[transcribe.MODEL]["item_id"] == 113077
+    assert AI_MODEL_ITEMS[transcribe.MODEL]["item_id"] == 247229
 
 
 def test_the_model_id_is_pinned_not_rolling():

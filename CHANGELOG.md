@@ -9,6 +9,30 @@ the changelog tells stories.
 
 ## Unreleased
 
+### 2026-12-11 — Gemini Transcribe 1 (`AI_audio_summary/02c`)
+
+- Replaced `gemini-3.5-transcribe` with `gemini-transcribe-1` (GA) in
+  `AI_audio_summary/02c_AI_transcribe_audio_gemini_transcribe.py`, verified live
+  against the Gemini Interactions API (`v1beta` is still required; `v1` answers
+  404):
+  - Duration caps updated to match the model's limits: **15 minutes** with
+    speaker diarization (`DEFAULT_SEGMENT_MINUTES = 15`), **8 hours** without
+    diarization (including word-level timestamps and `--smart`). Undiarized
+    recordings over 15 minutes are submitted with `background=True` and polled
+    via `client.interactions.get(..., api_version="v1beta")`.
+  - Updated `SUPPORTED_LOCALES` to the 86 documented BCP-47 locales (adding
+    `ceb`, `en-AU`, `es-419`, `fr-CA`); client-side validation stays because
+    the live API still accepts `mos-BF` silently.
+  - Added optional `--custom-vocabulary` (up to 1,000 terms, comma-separated or
+    `@file`), per-word `language_code` and `detected_languages` in the JSON
+    sidecar, and `check_served_model()` verification on `interaction.model`.
+  - Fixed `main()` so `--smart` on its own disables timestamps and diarization
+    instead of tripping the mutual-exclusivity guard.
+- Created authority item **247229** (*Gemini Transcribe 1*,
+  `dcterms:alternative = gemini-transcribe-1`) and registered it in
+  `AI_MODEL_ITEMS` (keeping `gemini-3.5-transcribe` / 113077 for earlier
+  transcripts).
+
 ### 2026-12-09 — Ivorian press: NER leftovers and the second link write
 
 - `AI_NER/01` on Côte d'Ivoire with Claude Haiku 5.5 (3,992 articles); the
@@ -1277,6 +1301,11 @@ What the constants used to explain in place. Dates are when the collection chang
   `dcterms:hasPart` (backup of 78030 in
   `AI_ocr_extraction/backups/2026-12-08_neon_authority/`). No `iwac-index`
   identifier yet: that pass assigns its own.
+- **2026-12-11** — 247229 *Gemini Transcribe 1* (`gemini-transcribe-1`) created
+  and appended to 78030's `dcterms:hasPart` (backup of 78030 in
+  `AI_audio_summary/backups/2026-12-11_gemini_transcribe_1_authority/`).
+  Replaces `gemini-3.5-transcribe` (113077, kept for earlier transcripts) in
+  `AI_audio_summary/02c`. No `iwac-index` identifier yet.
 
 ## Model registry (`common/llm_registry.py`)
 

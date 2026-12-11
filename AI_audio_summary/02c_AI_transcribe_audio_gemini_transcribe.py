@@ -1,38 +1,42 @@
 #!/usr/bin/env python3
 """
-Audio Transcription Script using Google Gemini 3.5 Transcribe
+Audio Transcription Script using Google Gemini Transcribe 1
 
 Transcribes audio and video files from the Audio folder with Google's dedicated
-speech-to-text model, producing word-level timestamps and speaker labels
-alongside the text.
+speech-to-text model (``gemini-transcribe-1``), producing word-level timestamps,
+detected language codes, and speaker labels alongside the text.
 
 Three things about this model shape the whole script, and none of them are true
 of ``02_AI_transcribe_audio.py``:
 
-* **It takes no prompt.** ``gemini-3.5-transcribe`` is an ASR model reached
+* **It takes no prompt.** ``gemini-transcribe-1`` is an ASR model reached
   through the Interactions API, not a multimodal chat model. Sending a system
   instruction is a hard ``400 Developer instruction is not enabled for this
   model``, so none of the ``prompts/`` modes apply here: no translation into
   French or English, no Hausa segmentation, no editorial apparatus. What this
   script produces is the recording's own words. Use ``02`` for anything else.
 
-* **Timestamps and "smart" are mutually exclusive, and they move the cap.**
-  Verbatim mode takes ``timestamp_granularities`` and ``diarization_mode`` and
-  caps a request at 30 minutes; smart mode post-processes into clean prose
-  (disfluencies removed) and allows an hour, but rejects both options with a
-  ``400``. Longer files are therefore split before upload, not after failure —
-  see ``_segment_paths``.
+* **Diarization and "smart" move the cap.** Verbatim mode takes
+  ``timestamp_granularities`` and ``diarization_mode``. Enabling speaker
+  diarization caps a request at 15 minutes; without diarization (verbatim with
+  or without word timestamps, or ``--smart``), a single request handles up to
+  8 hours (submitted with ``background=True`` and polled once a recording
+  exceeds 15 minutes so multi-hour jobs do not hit the HTTP timeout). Smart
+  mode post-processes into clean prose (disfluencies removed) and rejects both
+  timestamps and diarization with a ``400``. Longer files are split before
+  upload, not after failure — see ``_segment_paths``.
 
   **Verbatim is the default**, and the reason is worth recording because the
-  obvious experiment gets it backwards. On one 6-minute chunk of item 15894,
-  smart looked decisively better — punctuated where verbatim was not, ~10% more
-  words. Across the whole 65-minute recording the difference reverses and
-  shrinks to nothing: 3.8 punctuation marks per 100 words for verbatim against
-  2.8 for smart, 10,133 words against 10,120. Roughly 40% of segments come back
-  with no punctuation *in either mode* — it varies segment to segment, not by
-  mode. So verbatim is the default because it costs nothing measurable and adds
-  word timings and speaker turns that smart cannot produce at all. Judge this
-  pair on a whole recording or not at all.
+  obvious experiment gets it backwards. On one 6-minute chunk of item 15894
+  (measured on its predecessor ``gemini-3.5-transcribe``), smart looked
+  decisively better — punctuated where verbatim was not, ~10% more words.
+  Across the whole 65-minute recording the difference reversed and shrank to
+  nothing: 3.8 punctuation marks per 100 words for verbatim against 2.8 for
+  smart, 10,133 words against 10,120. Roughly 40% of segments came back with no
+  punctuation *in either mode* — it varied segment to segment, not by mode. So
+  verbatim stays the default because it costs nothing measurable and adds word
+  timings and speaker turns that smart cannot produce at all. Judge this pair
+  on a whole recording or not at all.
 
 * **Its locale list is not this archive's.** The API accepts any BCP-47 string
   without validating it, so ``--language mos-BF`` returns a confident, fluent,
@@ -63,6 +67,7 @@ from common.gemini_utils import (
     delete_uploaded_file,
     upload_and_wait_active,
 )
+from common.llm_registry import check_served_model
 from common.rate_limiter import QuotaExhaustedError, is_quota_exhausted, retry_delay_seconds
 from common.ffmpeg_utils import get_mime_type, probe_duration_seconds
 from common.log_redaction import configure_logging
@@ -77,51 +82,55 @@ from segments import cleanup_temp_segments, segment_header, split_audio_file, tr
 # Load environment variables from .env file
 load_dotenv()
 
-MODEL = "gemini-3.5-transcribe"
+MODEL = "gemini-transcribe-1"
 
-#: A plain request takes an hour of audio; enabling word timestamps or speaker
-#: diarization drops that to thirty minutes. Both are documented limits and both
-#: are enforced here before the upload rather than after it — a rejected request
-#: still costs the minutes it took to push a multi-hour file over the wire.
-MAX_SECONDS_PLAIN = 60 * 60
-MAX_SECONDS_ANNOTATED = 30 * 60
+#: Without speaker diarization, a single request accepts up to 8 hours of audio
+#: (including word-level timestamps or smart mode). Enabling speaker diarization
+#: drops the cap to 15 minutes. Both limits are enforced before upload rather
+#: than after failure — a rejected request still costs the time spent pushing
+#: audio over the wire.
+MAX_SECONDS_UNDIARIZED = 8 * 60 * 60
+MAX_SECONDS_DIARIZED = 15 * 60
 
-#: What the meter actually counts. Measured 2026-08-27: a 20-minute segment
-#: billed 30,000 audio input tokens, so runtime costs ~1,500 tokens a minute,
-#: and the preview tier allows 10,000 input tokens per minute
-#: (``generate_content_paid_tier_input_token_count``). A request larger than one
-#: minute's budget is throttled on arrival — which is a wait, not a failure, but
-#: a wait every segment after the first will take. Recompute
-#: ``DEFAULT_SEGMENT_MINUTES`` from these if your tier differs.
+#: Segments longer than 15 minutes (possible when diarization is off) are
+#: submitted with ``background=True`` and polled via ``interactions.get()`` so
+#: multi-hour recordings do not hit the client HTTP timeout.
+BACKGROUND_THRESHOLD_SECONDS = 15 * 60
+BACKGROUND_POLL_INTERVAL_SECONDS = 10.0
+BACKGROUND_MAX_WAIT_SECONDS = 4 * 60 * 60
+
+#: Audio is metered at 25 tokens per second (~1,500 tokens per minute).
+#: Gemini Transcribe 1 GA allows 1,000,000 input tokens per minute on Tier 1
+#: (up from 10,000 on the 3.5 preview), so rate throttling is rare, though 429
+#: delays are still honoured.
 AUDIO_TOKENS_PER_MINUTE = 1500
-INPUT_TOKEN_BUDGET_PER_MINUTE = 10_000
+INPUT_TOKEN_BUDGET_PER_MINUTE = 1_000_000
 
-#: Sized to the per-request cap, *not* to the token budget. The budget is a rate
-#: limit, not a request limit: a 20-minute segment is 30,000 tokens — three
-#: minutes of allowance — and the API accepts it, then makes the next request
-#: wait. Throughput is 10,000 tokens a minute however the audio is chopped, so
-#: smaller segments buy nothing and cost real quality: speaker identity does not
-#: survive a boundary, and an 11-segment split of one 65-minute sermon produced
-#: 16 unlinkable speaker sets where a 4-segment split produces 4. Split only as
-#: often as the cap requires.
-DEFAULT_SEGMENT_MINUTES = 20
+#: Sized to the 15-minute diarization cap so default runs split as rarely as
+#: the API allows: speaker identity does not survive a segment boundary.
+DEFAULT_SEGMENT_MINUTES = 15
 
-#: The BCP-47 locales the model documents. Transcribed from the supported-language
-#: table at https://ai.google.dev/gemini-api/docs/transcribe, not inferred: the
-#: API accepts an unlisted code silently, so this set is the only guardrail
-#: between a curator and a fluent transcript of a language the model cannot hear.
+#: Maximum number of domain terms accepted in ``custom_vocabulary``.
+MAX_CUSTOM_VOCABULARY_TERMS = 1000
+
+#: The 86 BCP-47 locales documented for Gemini Transcribe 1 at
+#: https://docs.cloud.google.com/gemini/platform/models/gemini/transcribe-1,
+#: not inferred: the API still accepts an unlisted code silently (verified live
+#: with ``mos-BF`` on 2026-12-11), so this set is the only guardrail between a
+#: curator and a fluent transcript of a language the model cannot hear.
 SUPPORTED_LOCALES: frozenset = frozenset({
     "af-ZA", "am-ET", "ar-EG", "as-IN", "az-AZ", "be-BY", "bg-BG", "bn-BD",
-    "bn-IN", "bs-BA", "ca-ES", "cmn-Hans-CN", "cs-CZ", "da-DK", "de-DE",
-    "el-GR", "en-GB", "en-IN", "en-US", "es-ES", "es-US", "et-EE", "fa-IR",
-    "fi-FI", "fil-PH", "fr-FR", "gl-ES", "gu-IN", "ha-NG", "he-IL", "hi-IN",
-    "hr-HR", "hu-HU", "hy-AM", "id-ID", "is-IS", "it-IT", "ja-JP", "jv-ID",
-    "ka-GE", "kea-CV", "kk-KZ", "km-KH", "kn-IN", "ko-KR", "ky-KG", "ln-CD",
-    "lt-LT", "lv-LV", "mk-MK", "ml-IN", "mn-MN", "mr-IN", "ms-MY", "mt-MT",
-    "my-MM", "nb-NO", "ne-NP", "nl-NL", "or-IN", "pa-Guru-IN", "pa-IN",
-    "pl-PL", "pt-BR", "pt-PT", "ro-RO", "ru-RU", "rup-BG", "sd-Arab-IN",
-    "sk-SK", "sl-SI", "sr-RS", "sv-SE", "sw-KE", "te-IN", "tg-TJ", "th-TH",
-    "tr-TR", "uk-UA", "uz-UZ", "vi-VN", "yue-Hant-HK",
+    "bn-IN", "bs-BA", "ca-ES", "ceb", "cmn-Hans-CN", "cs-CZ", "da-DK", "de-DE",
+    "el-GR", "en-AU", "en-GB", "en-IN", "en-US", "es-419", "es-ES", "es-US",
+    "et-EE", "fa-IR", "fi-FI", "fil-PH", "fr-CA", "fr-FR", "gl-ES", "gu-IN",
+    "ha-NG", "he-IL", "hi-IN", "hr-HR", "hu-HU", "hy-AM", "id-ID", "is-IS",
+    "it-IT", "ja-JP", "jv-ID", "ka-GE", "kea-CV", "kk-KZ", "km-KH", "kn-IN",
+    "ko-KR", "ky-KG", "ln-CD", "lt-LT", "lv-LV", "mk-MK", "ml-IN", "mn-MN",
+    "mr-IN", "ms-MY", "mt-MT", "my-MM", "nb-NO", "ne-NP", "nl-NL", "or-IN",
+    "pa-Guru-IN", "pa-IN", "pl-PL", "pt-BR", "pt-PT", "ro-RO", "ru-RU",
+    "rup-BG", "sd-Arab-IN", "sk-SK", "sl-SI", "sr-RS", "sv-SE", "sw-KE",
+    "te-IN", "tg-TJ", "th-TH", "tr-TR", "uk-UA", "uz-UZ", "vi-VN",
+    "yue-Hant-HK",
 })
 
 #: How this collection's catalogued languages (``iwac_config.LANGUAGE_LABELS_BY_CODE``)
@@ -288,7 +297,7 @@ def unsupported_iwac_languages() -> List[str]:
 
 
 class GeminiTranscribeTranscriber(TranscriberBase):
-    """Transcribe with ``gemini-3.5-transcribe`` via the Interactions API."""
+    """Transcribe with ``gemini-transcribe-1`` via the Interactions API."""
 
     def __init__(
         self,
@@ -299,20 +308,23 @@ class GeminiTranscribeTranscriber(TranscriberBase):
         diarize: bool = True,
         segment_minutes: int = DEFAULT_SEGMENT_MINUTES,
         timestamps_in_text: bool = False,
+        custom_vocabulary: Optional[Sequence[str]] = None,
         requests_per_minute: Optional[int] = None,
     ):
         """
         Args:
             api_key: Gemini API key. If None, uses GEMINI_API_KEY env var.
             language_codes: BCP-47 locales to assert, or None to auto-detect.
-            smart: Smart mode — clean prose, 1 h cap, no timestamps or speakers.
+            smart: Smart mode — clean prose, 8 h cap, no timestamps or speakers.
                 Not the default; see the module docstring for why.
             timestamps: Request word-level timestamps (verbatim mode only).
-            diarize: Request speaker labels (verbatim mode only).
+            diarize: Request speaker labels (verbatim mode only, 15 min cap).
             segment_minutes: Segment length for recordings over the cap.
             timestamps_in_text: Prefix each speaker turn with its clock position
                 in the ``.txt`` body. Off by default: that file becomes
                 ``bibo:content``, the archive's indexed full text.
+            custom_vocabulary: Up to 1,000 domain terms, proper nouns or
+                acronyms to bias speech recognition.
             requests_per_minute: Optional RPM limit for proactive throttling.
         """
         super().__init__(requests_per_minute)
@@ -330,12 +342,22 @@ class GeminiTranscribeTranscriber(TranscriberBase):
         if segment_minutes <= 0:
             raise ValueError("segment_minutes must be positive")
 
+        vocab = [term.strip() for term in (custom_vocabulary or []) if term and term.strip()]
+        # Preserve order while removing duplicates.
+        vocab = list(dict.fromkeys(vocab))
+        if len(vocab) > MAX_CUSTOM_VOCABULARY_TERMS:
+            raise ValueError(
+                f"custom_vocabulary accepts at most {MAX_CUSTOM_VOCABULARY_TERMS} terms "
+                f"(got {len(vocab)})"
+            )
+
         self.client = build_gemini_client(self.api_key)
         self.language_codes = list(language_codes or [])
         self.smart = smart
         self.timestamps = timestamps and not smart
         self.diarize = diarize and not smart
         self.timestamps_in_text = timestamps_in_text
+        self.custom_vocabulary = vocab
         self.generator_label = f"Google {MODEL}"
 
         cap_minutes = self.cap_seconds // 60
@@ -351,7 +373,7 @@ class GeminiTranscribeTranscriber(TranscriberBase):
     @property
     def cap_seconds(self) -> int:
         """Seconds of audio this configuration may send in one request."""
-        return MAX_SECONDS_PLAIN if self.smart else MAX_SECONDS_ANNOTATED
+        return MAX_SECONDS_DIARIZED if self.diarize else MAX_SECONDS_UNDIARIZED
 
     def _transcription_config(self) -> Dict[str, Any]:
         """Build ``generation_config.transcription_config`` for this run.
@@ -359,10 +381,9 @@ class GeminiTranscribeTranscriber(TranscriberBase):
         ``timestamp_granularities`` and ``diarization_mode`` belong *inside* the
         verbatim mode object; passing them alongside a smart mode is a 400.
 
-        No ``temperature`` and no ``thinking_level`` are set. Both are vendor
-        territory, and this model rejects the ``minimal`` level every other
-        pipeline here asks for (``Allowed values are: low, high``) — a reason to
-        send neither rather than to branch on the model name.
+        No ``temperature`` and no ``thinking_level`` are set: thinking is not
+        supported on ``gemini-transcribe-1``, and temperature is vendor
+        territory.
         """
         mode: Dict[str, Any] = {"type": "smart"} if self.smart else {"type": "verbatim"}
         if self.timestamps:
@@ -373,6 +394,8 @@ class GeminiTranscribeTranscriber(TranscriberBase):
         config: Dict[str, Any] = {"mode": mode}
         if self.language_codes:
             config["language_codes"] = self.language_codes
+        if self.custom_vocabulary:
+            config["custom_vocabulary"] = self.custom_vocabulary
         return config
 
     # ---- Transcription ----------------------------------------------------
@@ -406,22 +429,64 @@ class GeminiTranscribeTranscriber(TranscriberBase):
             )
         return split_audio_file(audio_path, SCRIPT_DIR / "temp_segments", self.segment_minutes), duration
 
-    def _create_interaction(self, audio_path: Path, max_retries: int = 5):
+    def _poll_interaction(
+        self,
+        interaction,
+        *,
+        poll_interval: float = BACKGROUND_POLL_INTERVAL_SECONDS,
+        max_wait: float = BACKGROUND_MAX_WAIT_SECONDS,
+    ):
+        """Poll a ``background=True`` interaction until it reaches a terminal state."""
+        waited = 0.0
+        current = interaction
+        poll_errors = 0
+        while True:
+            status = getattr(current, "status", None)
+            if status == "completed":
+                return current
+            if status in ("failed", "cancelled"):
+                raise RuntimeError(f"Background transcription ended with status: {status}")
+            if waited >= max_wait:
+                raise TimeoutError(
+                    f"Background transcription {getattr(current, 'id', '?')} "
+                    f"did not finish within {max_wait:.0f}s (status={status})"
+                )
+            time.sleep(poll_interval)
+            waited += poll_interval
+            try:
+                current = self.client.interactions.get(
+                    id=current.id,
+                    api_version="v1beta",
+                )
+                poll_errors = 0
+            except Exception as e:
+                if isinstance(e, QuotaExhaustedError):
+                    raise
+                if is_quota_exhausted(e):
+                    raise QuotaExhaustedError(str(e)) from e
+                poll_errors += 1
+                if poll_errors >= 5:
+                    raise
+                console.print(
+                    f"[yellow]⚠[/] Transient error polling interaction {current.id}: {e}; retrying..."
+                )
+
+    def _create_interaction(
+        self,
+        audio_path: Path,
+        max_retries: int = 5,
+        *,
+        background: bool = False,
+    ):
         """Upload one audio file and transcribe it, with backoff. ``None`` on failure.
 
-        Retries generously and on the server's terms. This model meters *input
-        tokens per minute* — 10,000 on the preview tier — while audio costs
-        ~1,500 tokens per minute of runtime, so a 20-minute segment is 30,000
-        tokens and spends three minutes of budget in one request. Every segment
-        after the first is therefore throttled by design, not by accident, and
-        the 429 arrives with the wait Google wants. Sleeping that stated delay
-        is the difference between a run that paces itself and one that burns
-        its retries guessing four seconds at a time.
+        Long undiarized recordings (> 15 min, up to 8 h) pass ``background=True``
+        and poll ``interactions.get()`` until completion so multi-hour jobs do
+        not hit the synchronous HTTP timeout.
 
         The file is uploaded once and reused by every attempt: a throttled
-        request leaves the upload valid, and re-sending twenty minutes of audio
-        to wait out a 23-second throttle is pure cost. It is deleted when the
-        loop ends, however it ends.
+        request leaves the upload valid, and re-sending audio to wait out a
+        throttle is pure cost. It is deleted when the loop ends, however it ends.
         """
         mime_type = get_mime_type(audio_path)
         last_error: Optional[Exception] = None
@@ -433,21 +498,33 @@ class GeminiTranscribeTranscriber(TranscriberBase):
                     self.rate_limiter.wait()
                     if uploaded is None:
                         uploaded = upload_and_wait_active(self.client, audio_path, mime_type=mime_type)
-                    return self.client.interactions.create(
-                        model=MODEL,
+                    kwargs: Dict[str, Any] = {
+                        "model": MODEL,
                         # google-genai 3.x sends Interactions to v1 by default,
                         # where this model is a 404; it is served on v1beta only.
-                        api_version="v1beta",
-                        input=[{
+                        "api_version": "v1beta",
+                        "input": [{
                             "type": "audio",
                             "uri": uploaded.uri,
                             "mime_type": uploaded.mime_type or mime_type,
                         }],
-                        generation_config={"transcription_config": self._transcription_config()},
-                    )
+                        "generation_config": {"transcription_config": self._transcription_config()},
+                    }
+                    if background:
+                        kwargs["background"] = True
+                    result = self.client.interactions.create(**kwargs)
+                    if background:
+                        result = self._poll_interaction(result)
+                    served = getattr(result, "model", None)
+                    if isinstance(served, str):
+                        check_served_model(MODEL, served)
+                    return result
                 except Exception as e:
-                    # A daily/billing quota is not a transient 429: retrying it burns
-                    # the run instead of saving what completed.
+                    # A daily/billing quota or a served-model mismatch is not a
+                    # transient 429: retrying it burns the run instead of saving
+                    # what completed.
+                    if isinstance(e, QuotaExhaustedError):
+                        raise
                     if is_quota_exhausted(e):
                         raise QuotaExhaustedError(str(e)) from e
                     last_error = e
@@ -455,7 +532,7 @@ class GeminiTranscribeTranscriber(TranscriberBase):
                         stated = retry_delay_seconds(e)
                         if stated is not None:
                             # Pad it: the server names when the budget *starts* to
-                            # clear, and a 30,000-token request needs more of it
+                            # clear, and a large audio request needs more of it
                             # back than a small one.
                             wait_time = stated + 5 + random.uniform(0, 2)
                             reason = f"throttled, server asked for {stated:.0f}s"
@@ -490,6 +567,15 @@ class GeminiTranscribeTranscriber(TranscriberBase):
         segment_paths, duration = self._segment_paths(audio_path)
         total = len(segment_paths)
 
+        # Undiarized requests longer than 15 minutes use background mode so
+        # multi-hour recordings avoid synchronous HTTP request timeouts.
+        if total > 1:
+            use_background = (self.segment_minutes * 60) > BACKGROUND_THRESHOLD_SECONDS
+        else:
+            use_background = (not self.diarize) and (
+                duration is None or duration > BACKGROUND_THRESHOLD_SECONDS
+            )
+
         try:
             blocks: List[str] = []
             words: List[dict] = []
@@ -499,7 +585,11 @@ class GeminiTranscribeTranscriber(TranscriberBase):
                 if total > 1:
                     console.print(f"[dim]  segment {idx}/{total}: {segment_path.name}[/]")
 
-                interaction = self._create_interaction(segment_path)
+                interaction = (
+                    self._create_interaction(segment_path, background=True)
+                    if use_background
+                    else self._create_interaction(segment_path)
+                )
                 if interaction is None:
                     console.print(
                         f"[red]✗[/] Segment {idx}/{total} of [cyan]{audio_path.name}[/] failed; "
@@ -567,12 +657,16 @@ class GeminiTranscribeTranscriber(TranscriberBase):
                     speaker = getattr(annotation, "speaker", None)
                     if speaker is not None and segment_index is not None:
                         speaker = f"seg{segment_index}-{speaker}"
-                    words.append({
+                    entry: dict = {
                         "text": getattr(annotation, "text", None),
                         "speaker": speaker,
                         "start": None if start is None else round(start + offset_seconds, 3),
                         "end": None if end is None else round(end + offset_seconds, 3),
-                    })
+                    }
+                    lang = getattr(annotation, "language_code", None)
+                    if isinstance(lang, str) and lang.strip():
+                        entry["language_code"] = lang.strip()
+                    words.append(entry)
         return words
 
     def _format_text(self, interaction, words: List[dict]) -> str:
@@ -628,11 +722,16 @@ class GeminiTranscribeTranscriber(TranscriberBase):
             "duration_seconds": None if duration is None else round(duration, 3),
             "text": text,
         }
+        if self.custom_vocabulary:
+            payload["custom_vocabulary"] = self.custom_vocabulary
         if words:
             payload["words"] = words
             speakers = sorted({w["speaker"] for w in words if w.get("speaker")})
             if speakers:
                 payload["speakers"] = speakers
+            detected_languages = sorted({w["language_code"] for w in words if w.get("language_code")})
+            if detected_languages:
+                payload["detected_languages"] = detected_languages
         return payload
 
     # ---- Saving -----------------------------------------------------------
@@ -651,6 +750,10 @@ class GeminiTranscribeTranscriber(TranscriberBase):
             ("Timestamps", "ON" if self.timestamps else "OFF"),
             ("Diarization", "ON" if self.diarize else "OFF"),
         ]
+        if self.custom_vocabulary:
+            extra_fields.append(("Custom Vocabulary", f"{len(self.custom_vocabulary)} term(s)"))
+        if payload.get("detected_languages"):
+            extra_fields.append(("Detected Languages", ", ".join(payload["detected_languages"])))
         if payload.get("collapsed_loops"):
             extra_fields.append(("Loops collapsed", str(len(payload["collapsed_loops"]))))
         txt_file = self.save_transcription(
@@ -799,9 +902,18 @@ def parse_args(argv: Optional[Sequence[str]] = None):
         "--smart",
         action="store_true",
         help=(
-            "Smart mode: disfluencies removed and text auto-formatted, 1 h per "
-            "request. Rejects timestamps and diarization, and measured no better "
-            "than the default on a whole recording."
+            "Smart mode: disfluencies removed and text auto-formatted, up to 8 h "
+            "per request. Rejects timestamps and diarization, and measured no "
+            "better than the default on a whole recording."
+        ),
+    )
+    parser.add_argument(
+        "--custom-vocabulary",
+        default=None,
+        help=(
+            "Up to 1,000 domain terms, proper nouns or acronyms to bias "
+            "recognition: comma-separated list, or @path/to/file.txt (one term "
+            "per line, '#' comments ignored)."
         ),
     )
     parser.add_argument(
@@ -859,13 +971,38 @@ def resolve_language_codes(raw: Optional[str]) -> List[str]:
     return validate_locales(codes)
 
 
+def resolve_custom_vocabulary(raw: Optional[str]) -> List[str]:
+    """Parse ``--custom-vocabulary`` from a comma-separated list or ``@file``."""
+    if not raw or not raw.strip():
+        return []
+    text = raw.strip()
+    if text.startswith("@"):
+        vocab_path = Path(text[1:].strip())
+        if not vocab_path.is_file():
+            raise ValueError(f"Custom vocabulary file not found: {vocab_path}")
+        terms = [
+            line.strip()
+            for line in vocab_path.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+    else:
+        terms = [part.strip() for part in text.split(",") if part.strip()]
+    terms = list(dict.fromkeys(terms))
+    if len(terms) > MAX_CUSTOM_VOCABULARY_TERMS:
+        raise ValueError(
+            f"custom_vocabulary accepts at most {MAX_CUSTOM_VOCABULARY_TERMS} terms "
+            f"(got {len(terms)})"
+        )
+    return terms
+
+
 def main():
     args = parse_args()
     configure_logging(logging.WARNING)
 
     console.print(Panel(
         f"Transcribe audio and video files using Google {MODEL}",
-        title="🎤 Audio Transcription using Gemini 3.5 Transcribe",
+        title="🎤 Audio Transcription using Gemini Transcribe 1",
         border_style="cyan",
     ))
 
@@ -876,20 +1013,22 @@ def main():
             chosen = select_language_interactive()
             language_codes = [chosen] if chosen else []
 
+        custom_vocabulary = resolve_custom_vocabulary(args.custom_vocabulary)
+
         detect_ffmpeg()
 
         transcriber = GeminiTranscribeTranscriber(
             language_codes=language_codes,
             smart=args.smart,
-            timestamps=not args.no_timestamps,
-            diarize=not args.no_diarize,
+            timestamps=False if args.smart else not args.no_timestamps,
+            diarize=False if args.smart else not args.no_diarize,
             segment_minutes=args.segment_minutes,
             timestamps_in_text=args.timestamps_in_text,
+            custom_vocabulary=custom_vocabulary,
             requests_per_minute=args.rpm,
         )
 
-        console.print()
-        console.print(make_config_table([
+        config_rows = [
             ("Model", MODEL),
             ("Mode", "smart" if transcriber.smart else "verbatim"),
             ("Language", ", ".join(language_codes) if language_codes else "Auto-detect"),
@@ -900,7 +1039,12 @@ def main():
             ("Audio Folder", args.audio_folder),
             ("Output Folder", args.output_folder),
             ("Rate Limit", f"{args.rpm} RPM" if args.rpm else "None"),
-        ]))
+        ]
+        if custom_vocabulary:
+            config_rows.insert(5, ("Custom Vocabulary", f"{len(custom_vocabulary)} term(s)"))
+
+        console.print()
+        console.print(make_config_table(config_rows))
         console.print()
 
         return transcriber.transcribe_all_audio_files(

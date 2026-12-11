@@ -555,13 +555,14 @@ def test_unknown_duration_is_not_flagged():
 def test_the_transcribe_header_resolves_to_its_authority_item():
     """``02c``'s transcripts must be annotatable without ``--model``.
 
-    The two workstreams landed in parallel — step 03 learned to read the
-    ``Generated using:`` header while ``02c`` learned to write one — so nothing
-    covered the seam between them. ``gemini-3.5-transcribe`` is pinned and has
-    item 113077, which is exactly the case the resolver is meant to catch.
+    Both the current ``gemini-transcribe-1`` (item 247229) and its predecessor
+    ``gemini-3.5-transcribe`` (item 113077, kept for existing transcripts) must
+    resolve cleanly from their ``Generated using:`` headers.
     """
     from common.iwac_config import AI_MODEL_ITEMS
 
+    assert updater.annotation_key_for("Google gemini-transcribe-1") == "gemini-transcribe-1"
+    assert AI_MODEL_ITEMS["gemini-transcribe-1"]["item_id"] == 247229
     assert updater.annotation_key_for("Google gemini-3.5-transcribe") == "gemini-3.5-transcribe"
     assert AI_MODEL_ITEMS["gemini-3.5-transcribe"]["item_id"] == 113077
 

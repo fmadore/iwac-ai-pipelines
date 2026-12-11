@@ -25,7 +25,7 @@ compared on real material and placed
   replaced Pro on 2026-11-17 without a side-by-side run; compare Carbon with
   3.1 Pro on a sample of hard pages before a bulk OCR or HTR run on it.
 - **Voxtral Small Transcribe 3** is `02b`'s default and in preview; compare it
-  with Gemini 3.5 Transcribe on the Hausa and French recordings before a bulk
+  with Gemini Transcribe 1 on the Hausa and French recordings before a bulk
   run.
 
 ## GPT-6.2: probe, then authority items
