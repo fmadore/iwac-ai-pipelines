@@ -152,11 +152,15 @@ command still runs and records the truth; move its authority item to
 **The system prompt is the cache prefix; keep it byte-identical.** Every
 client caches the shared system prompt and nothing after it: OpenAI through an
 explicit breakpoint plus `prompt_cache_key`, Anthropic through `cache_control`
-on the system block, Mistral through `prompt_cache_key`, Gemini and OpenRouter
-backends implicitly. All of it hinges on every request of a run sending the
-same bytes there, so per-item data (a title, a date, an ID) goes in the user
-prompt, never the system prompt. OpenRouter gets no `prompt_cache_key`:
-`require_parameters` would route only to backends that accept it.
+on the system block, Mistral through `prompt_cache_key`, Gemini 3 and OpenRouter
+backends implicitly. Gemini 4 opts out of automatic cache writes
+(`cacheControl: {"mode": "OFF"}` via `http_options.extra_body`), because Google
+bills automatic cache writes at 1.25× from 2027-01-12 without a per-block
+breakpoint, which would surcharge every unique page or document. All of it
+hinges on every request of a run sending the same bytes in the system prompt, so
+per-item data (a title, a date, an ID) goes in the user prompt, never the system
+prompt. OpenRouter gets no `prompt_cache_key`: `require_parameters` would route
+only to backends that accept it.
 
 **OpenRouter models carry a routing policy, not just a key.** Every request is
 pinned to `data_collection: "deny"` and `require_parameters` via

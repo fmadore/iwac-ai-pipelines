@@ -147,6 +147,12 @@ class ModelOption:
     #: :data:`DEFAULT_REQUEST_TIMEOUT_SECONDS`. A pipeline's own
     #: ``LLMConfig(request_timeout_seconds=...)`` still wins.
     request_timeout_seconds: Optional[float] = None
+    #: Opt out of automatic prompt-cache writes (``cacheControl: {"mode": "OFF"}``
+    #: on Gemini 4, where Google bills automatic cache writes at 1.25× from
+    #: 2027-01-12). Pipelines send unique pages, documents or recordings on every
+    #: call, so automatic caching would add a 25% input surcharge with little or
+    #: no reuse.
+    disable_cache_writes: bool = False
 
 
 @dataclass
@@ -328,8 +334,10 @@ MODEL_REGISTRY: Dict[str, ModelOption] = {
     # and one that arrives without a token is read as MAX_TOKENS
     # (``gemini_utils.finish_reason_name``). Google advises HTTP deadlines of
     # at least 15 minutes for its slow thinkers on hard prompts. Temperature,
-    # top_p and top_k are ignored; explicit ``cachedContents`` are refused
-    # (implicit caching from 4,096 tokens). Authority items 217961 and 217963.
+    # top_p and top_k are ignored; explicit ``cachedContents`` are refused, and
+    # from 2027-01-12 Google bills automatic cache writes at 1.25×, so every
+    # Gemini 4 entry sets ``disable_cache_writes=True`` to send
+    # ``cacheControl: {"mode": "OFF"}``. Authority items 217961 and 217963.
     # Hydrogen and Carbon replace Pro in OCR, HTR, audio, video and issue
     # extraction. Argon (217962) was dropped on 2026-12-05: Google answers it
     # with Carbon from 2026-12-15, so its keys resolve to Carbon now.
@@ -339,6 +347,7 @@ MODEL_REGISTRY: Dict[str, ModelOption] = {
         "Google Gemini 4 fast tier, after 3.8 Flash — $1.50/$7.50 per 1M",
         default_thinking_level="LOW",
         supported_thinking_levels=("low", "medium", "high", "xhigh"),
+        disable_cache_writes=True,
     ),
     # Gemini 4 Neon (GA 2026-11-18), Google's suggested replacement for Argon:
     # between Hydrogen and Carbon in price, default HIGH thinking upstream.
@@ -352,6 +361,7 @@ MODEL_REGISTRY: Dict[str, ModelOption] = {
         default_thinking_level="LOW",
         supported_thinking_levels=("low", "medium", "high", "xhigh"),
         request_timeout_seconds=900.0,
+        disable_cache_writes=True,
     ),
     "gemini-4-carbon": ModelOption(
         "gemini-4-carbon", PROVIDER_GEMINI, GEMINI_4_CARBON,
@@ -360,6 +370,7 @@ MODEL_REGISTRY: Dict[str, ModelOption] = {
         default_thinking_level="LOW",
         supported_thinking_levels=("low", "medium", "high"),
         request_timeout_seconds=900.0,
+        disable_cache_writes=True,
     ),
     "gemini-pro": ModelOption(
         "gemini-pro", PROVIDER_GEMINI, DEFAULT_GEMINI_PRO,
@@ -801,6 +812,19 @@ def supported_thinking_levels_for_model(model_id: str) -> tuple:
         if option.model == model_id and option.supported_thinking_levels:
             return option.supported_thinking_levels
     return ()
+
+
+def disables_cache_writes(model_id: str) -> bool:
+    """Whether ``model_id`` (registry key or API id) opts out of automatic cache writes.
+
+    Gemini 4 bills automatic prompt-cache writes at 1.25× from 2027-01-12 and
+    has no per-block prefix breakpoint, so single-turn requests with unique
+    pages, documents or recordings opt out via ``cacheControl.mode = "OFF"``.
+    """
+    for key, option in MODEL_REGISTRY.items():
+        if model_id in (key, option.model) and option.disable_cache_writes:
+            return True
+    return False
 
 
 def clamp_thinking_level(model_id: str, level: Optional[str]) -> Optional[str]:

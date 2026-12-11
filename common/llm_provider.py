@@ -556,6 +556,11 @@ class GeminiGenerateContentClient(BaseLLMClient):
         if genai_types is None:
             return gen_config_kwargs
 
+        if self.option.disable_cache_writes:
+            gen_config_kwargs["http_options"] = genai_types.HttpOptions(
+                extra_body={"cacheControl": {"mode": "OFF"}}
+            )
+
         thinking_level = effective_config.thinking_level
         if thinking_level is None:
             # Every Gemini entry in MODEL_REGISTRY declares a default level, so

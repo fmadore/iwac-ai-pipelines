@@ -238,23 +238,49 @@ class GeminiPageProcessor:
     # ---- Per-page paths ----------------------------------------------------
 
     def process_page_inline(self, page_bytes: bytes, page_num: int) -> Optional[str]:
-        """Send the page as inline bytes. Returns text, or None on failure."""
-        try:
-            if self.verbose:
-                self.console.print(f"  └─ [cyan]📄[/] Processing page {page_num} inline...")
-            # Build the Part once: the RECITATION fallback re-sends this exact part.
-            part = self._build_part(page_bytes)
-            return self._extract(self._generate(part), part, page_num)
-        except QuotaExhaustedError:
-            raise
-        except genai_errors.APIError as exc:
-            if is_quota_exhausted(exc):
-                raise QuotaExhaustedError(str(exc)) from exc
-            self._log_error(exc, "inline PDF processing", page_num)
-            return None
-        except (TimeoutError, ConnectionError, RuntimeError) as exc:
-            self._log_error(exc, "inline PDF processing", page_num)
-            return None
+        """Send the page as inline bytes, retrying transient errors with backoff.
+
+        Retrying inline before falling back to the Files API avoids an extra
+        upload on overloaded pages — and is essential on Vertex AI, where the
+        Files API does not exist.
+        """
+        part = self._build_part(page_bytes)
+        for attempt in range(self.policy.max_retries):
+            retryable = False
+            try:
+                if self.verbose:
+                    self.console.print(f"  └─ [cyan]📄[/] Processing page {page_num} inline...")
+                return self._extract(self._generate(part), part, page_num)
+            except QuotaExhaustedError:
+                raise
+            except genai_errors.APIError as exc:
+                if is_quota_exhausted(exc):
+                    raise QuotaExhaustedError(str(exc)) from exc
+                retryable = getattr(exc, "code", 0) in RETRYABLE_API_CODES
+                self._log_error(
+                    exc,
+                    f"inline PDF processing (attempt {attempt + 1}/{self.policy.max_retries})",
+                    page_num,
+                )
+            except (TimeoutError, ConnectionError) as exc:
+                retryable = True
+                self._log_error(
+                    exc,
+                    f"inline PDF processing (attempt {attempt + 1}/{self.policy.max_retries})",
+                    page_num,
+                )
+            except RuntimeError as exc:
+                self._log_error(exc, "inline PDF processing", page_num)
+                return None
+
+            if not retryable:
+                return None
+            if attempt < self.policy.max_retries - 1:
+                delay = self.policy.base_delay * (2 ** attempt) + random.uniform(0, 2)
+                self.console.print(f"    [dim]Retrying page {page_num} inline in {delay:.1f}s...[/]")
+                time.sleep(delay)
+
+        return None
 
     def process_page_upload(self, page_bytes: bytes, page_num: int) -> Optional[str]:
         """Send the page via the Files API, retrying only transient failures.

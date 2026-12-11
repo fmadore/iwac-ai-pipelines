@@ -1367,10 +1367,10 @@ def test_gemini_text_requests_turn_the_adjustable_filters_off(monkeypatch):
     assert set(thresholds.values()) == {"BLOCK_NONE"}
 
 
-def _gemini_response(*, finish_reason="STOP", text="ok", block_reason=None):
+def _gemini_response(*, finish_reason="STOP", text="ok", block_reason=None, model_version="gemini-3.8-flash"):
     return MagicMock(
         text=text,
-        model_version="gemini-3.8-flash",
+        model_version=model_version,
         prompt_feedback=MagicMock(block_reason=block_reason),
         candidates=[MagicMock(finish_reason=finish_reason)],
     )
@@ -1533,3 +1533,97 @@ def test_slow_gemini_4_models_get_the_deadline_google_advises(monkeypatch):
         MODEL_REGISTRY["gemini-4-carbon"], LLMConfig(request_timeout_seconds=60.0)
     )
     assert tight.config.request_timeout_seconds == 60.0
+
+
+@pytest.mark.parametrize("key", ["gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"])
+def test_gemini_4_opts_out_of_paid_cache_writes(monkeypatch, key):
+    """Gemini 4 bills automatic cache writes at 1.25x from 2027-01-12."""
+    from pydantic import BaseModel
+
+    from common.gemini_utils import build_generation_config
+    from common.llm_registry import disables_cache_writes
+
+    assert MODEL_REGISTRY[key].disable_cache_writes is True
+    assert disables_cache_writes(key) is True
+    assert disables_cache_writes(MODEL_REGISTRY[key].model) is True
+
+    # Text client: both plain and structured calls carry cacheControl.mode = "OFF".
+    model_id = MODEL_REGISTRY[key].model
+    client = _gemini_client(monkeypatch, key=key)
+    client._client = MagicMock()
+    client._client.models.generate_content.return_value = _gemini_response(
+        text="ok", model_version=model_id,
+    )
+    assert client.generate("system", "user") == "ok"
+    cfg = client._client.models.generate_content.call_args.kwargs["config"]
+    assert cfg.http_options is not None
+    assert cfg.http_options.extra_body == {"cacheControl": {"mode": "OFF"}}
+
+    class _Reply(BaseModel):
+        answer: str
+
+    client._client.models.generate_content.return_value = _gemini_response(
+        text='{"answer": "ok"}', model_version=model_id,
+    )
+    assert client.generate_structured("system", "user", _Reply).answer == "ok"
+    structured_cfg = client._client.models.generate_content.call_args.kwargs["config"]
+    assert structured_cfg.http_options is not None
+    assert structured_cfg.http_options.extra_body == {"cacheControl": {"mode": "OFF"}}
+
+    # Multimodal helper: same opt-out on GenerateContentConfig.
+    mm_cfg = build_generation_config(MODEL_REGISTRY[key].model, system_instruction="system")
+    assert mm_cfg.http_options is not None
+    assert mm_cfg.http_options.extra_body == {"cacheControl": {"mode": "OFF"}}
+
+
+def test_non_gemini_4_models_do_not_send_cache_control_opt_out(monkeypatch):
+    from common.gemini_utils import build_generation_config
+    from common.llm_registry import disables_cache_writes
+
+    for key, option in MODEL_REGISTRY.items():
+        expected = key.startswith("gemini-4-")
+        assert option.disable_cache_writes is expected, key
+        assert disables_cache_writes(option.model) is expected, option.model
+
+    client = _gemini_client(monkeypatch, key="gemini-3.8-flash")
+    client._client = MagicMock()
+    client._client.models.generate_content.return_value = _gemini_response(text="ok")
+    client.generate("system", "user")
+    cfg = client._client.models.generate_content.call_args.kwargs["config"]
+    assert cfg.http_options is None
+
+    mm_cfg = build_generation_config("gemini-3.8-flash", system_instruction="system")
+    assert mm_cfg.http_options is None
+
+
+def test_gemini_4_cache_control_serializes_top_level_and_preserves_timeout():
+    """Per-request http_options.extra_body must merge cacheControl at top level without losing client timeout."""
+    from google import genai
+    from google.genai import models as genai_models
+    from google.genai import types as genai_types
+
+    from common.gemini_utils import build_generation_config
+
+    sdk_client = genai.Client(
+        api_key="test-key",
+        http_options=genai_types.HttpOptions(timeout=900_000),
+    )
+    cfg = build_generation_config("gemini-4-carbon", system_instruction="Transcribe.")
+    params = genai_types._GenerateContentParameters(
+        model="gemini-4-carbon",
+        contents="page",
+        config=cfg,
+    )
+    request_dict = genai_models._GenerateContentParameters_to_mldev(
+        sdk_client._api_client, params, None, params
+    )
+    request_dict.pop("config", None)
+    built = sdk_client._api_client._build_request(
+        "post",
+        "models/gemini-4-carbon:generateContent",
+        request_dict,
+        params.config.http_options,
+    )
+    assert built.timeout == 900.0
+    assert built.data["cacheControl"] == {"mode": "OFF"}
+

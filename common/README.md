@@ -778,7 +778,7 @@ read once. What each one sends:
 | OpenAI | `prompt_cache_breakpoint` on the developer message, `mode: "explicit"` | `prompt_cache_key` | `input_tokens_details.cached_tokens` / `.cache_write_tokens` |
 | Anthropic | `cache_control` on the system block (5-minute TTL) | — | `cache_read_input_tokens` / `cache_creation_input_tokens` |
 | Mistral | automatic prefix | `prompt_cache_key` | `prompt_tokens_details.cached_tokens` |
-| Gemini | implicit only; Gemini 4 refuses `cachedContents` | — | `cached_content_token_count` |
+| Gemini | Gemini 3: implicit only; Gemini 4 refuses `cachedContents` and opts out of paid (1.25× from 2027-01-12) automatic cache writes with `cacheControl: {"mode": "OFF"}` via `http_options.extra_body` (confirm live before 2027-01-12) | — | `cached_content_token_count` |
 | OpenRouter | the backend's automatic caching; OpenRouter pins later requests to the backend that served a hit | none — `require_parameters` would drop backends without the field | `prompt_tokens_details.cached_tokens` / `.cache_write_tokens` |
 | Self-hosted (vLLM) | automatic prefix caching on the server | — | `prompt_tokens_details.cached_tokens` when the server reports it |
 

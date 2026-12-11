@@ -53,9 +53,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.console_utils import count_table, key_value_table, print_file_table, standard_progress
 from common.claude_page_processor import ClaudePageProcessor, build_claude_client, claude_request_config
 from common.gemini_page_processor import GeminiPageProcessor, PagePolicy, process_pdf_batch
-from common.gemini_utils import build_generation_config, build_gemini_client, get_thinking_level
+from common.gemini_utils import build_generation_config, build_gemini_client, get_thinking_level, use_vertex_ai
 from common.llm_provider import DOCUMENT_MODELS, LLMConfig, get_model_option, summary_from_option
 from common.llm_registry import PROVIDER_ANTHROPIC
+from common.mistral_ocr import MISTRAL_OCR_MODEL, MistralOcrClient
 from common.rate_limiter import RateLimiter
 from common.log_redaction import configure_logging
 
@@ -101,7 +102,35 @@ def parse_args() -> argparse.Namespace:
         "--rpm", type=int, default=None,
         help="Requests per minute limit (e.g. 5 for free tier)",
     )
+    parser.add_argument(
+        "--recitation-fallback", choices=["none", "mistral"], default="none",
+        help="Fallback OCR engine for Gemini RECITATION-blocked pages (default: none)",
+    )
     return parser.parse_args()
+
+
+def build_mistral_recitation_fallback(api_key: str, logger: logging.Logger):
+    """Return an ``on_blocked`` callback that recovers a RECITATION page via Mistral OCR."""
+    mistral_client = MistralOcrClient(api_key, logger=logger)
+
+    def _recover(page_content, page_num: int):
+        inline = getattr(page_content, "inline_data", None)
+        page_bytes = getattr(inline, "data", None)
+        if not page_bytes:
+            logger.warning("Page %d: no inline PDF bytes available for Mistral fallback", page_num)
+            return None
+        try:
+            text = mistral_client.process_page_bytes(page_bytes, name=f"page_{page_num}.pdf")
+        except Exception as exc:
+            logger.error("Page %d: Mistral RECITATION fallback failed: %s", page_num, exc)
+            return None
+        if text:
+            console.print(f"  [green]✓ Page {page_num} recovered[/] via {MISTRAL_OCR_MODEL}")
+            logger.info("Page %d: RECITATION recovered via %s (%d chars)", page_num, MISTRAL_OCR_MODEL, len(text))
+            return text
+        return None
+
+    return _recover
 
 
 def main() -> int:
@@ -122,12 +151,30 @@ def main() -> int:
     is_claude = model_option.provider == PROVIDER_ANTHROPIC
 
     load_dotenv()
-    key_name = "ANTHROPIC_API_KEY" if is_claude else "GEMINI_API_KEY"
-    api_key = os.getenv(key_name)
+    vertex = (not is_claude) and use_vertex_ai()
+    if is_claude:
+        key_name = "ANTHROPIC_API_KEY"
+        api_key = os.getenv(key_name)
+    elif vertex:
+        key_name = "GOOGLE_CLOUD_PROJECT"
+        api_key = os.getenv(key_name)
+    else:
+        key_name = "GEMINI_API_KEY"
+        api_key = os.getenv(key_name)
     if not api_key:
         console.print(f"[red]✗[/] {key_name} not found in environment variables!")
         return 1
-    console.print("[green]✓[/] API Key loaded successfully")
+    console.print(
+        f"[green]✓[/] {'Vertex AI project' if vertex else 'API Key'} loaded successfully"
+    )
+
+    on_blocked = None
+    if not is_claude and args.recitation_fallback == "mistral":
+        mistral_key = os.getenv("MISTRAL_API_KEY")
+        if not mistral_key:
+            console.print("[red]✗[/] MISTRAL_API_KEY required for --recitation-fallback mistral!")
+            return 1
+        on_blocked = build_mistral_recitation_fallback(mistral_key, logging.getLogger(__name__))
 
     # OCR runs at the model's default temperature: Google recommends sending none
     # for Gemini 3, because a lowered one can make the model loop — on a page scan
@@ -149,12 +196,18 @@ def main() -> int:
         )
         depth = ("Thinking Level", get_thinking_level(model_option.model, llm_config.thinking_level))
 
-    console.print(key_value_table([
+    config_rows = [
         ("Model", summary_from_option(model_option)),
         depth,
         ("Media Resolution", "n/a (Claude)" if is_claude else OCR_MEDIA_RESOLUTION),
         ("Rate Limit", f"{args.rpm} RPM" if args.rpm else "None"),
-    ]))
+    ]
+    if vertex:
+        loc = os.getenv("GOOGLE_CLOUD_LOCATION", "global").strip() or "global"
+        config_rows.insert(1, ("Route", f"Vertex AI ({api_key} / {loc})"))
+    if on_blocked is not None:
+        config_rows.append(("RECITATION Fallback", MISTRAL_OCR_MODEL))
+    console.print(key_value_table(config_rows))
 
     pdf_dir = args.pdf_dir or (script_dir / "PDF")
     output_dir = script_dir / "OCR_Results"
@@ -183,14 +236,18 @@ def main() -> int:
         )
     else:
         processor = GeminiPageProcessor(
-            build_gemini_client(api_key, model=model_option.model),
+            build_gemini_client(None if vertex else api_key, model=model_option.model),
             model_option.model,
             build_generation_config(
                 model_option.model,
                 thinking_level=llm_config.thinking_level,
                 system_instruction=load_system_instruction(),
             ),
-            PagePolicy(user_prompt=OCR_USER_PROMPT, media_resolution=OCR_MEDIA_RESOLUTION),
+            PagePolicy(
+                user_prompt=OCR_USER_PROMPT,
+                media_resolution=OCR_MEDIA_RESOLUTION,
+                on_blocked=on_blocked,
+            ),
             **common_kwargs,
         )
     console.print("[green]✓[/] Processor initialized")

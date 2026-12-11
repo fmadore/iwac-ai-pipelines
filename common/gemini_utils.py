@@ -22,6 +22,7 @@ Usage:
 
 import io
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Optional, Union
@@ -34,6 +35,7 @@ from common.llm_registry import (
     MODEL_REGISTRY,
     check_served_model,
     clamp_thinking_level,
+    disables_cache_writes,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -73,13 +75,28 @@ def multimodal_timeout_for(model: Optional[str]) -> float:
     return DEFAULT_MULTIMODAL_REQUEST_TIMEOUT_SECONDS
 
 
+def use_vertex_ai() -> bool:
+    """Whether Gemini calls should route through Google Cloud Vertex AI.
+
+    Controlled by ``GOOGLE_GENAI_USE_VERTEXAI`` (``1`` / ``true`` / ``yes``),
+    matching the ``google-genai`` SDK's own convention. Requires
+    ``GOOGLE_CLOUD_PROJECT`` (and ``GOOGLE_APPLICATION_CREDENTIALS`` or ADC).
+    """
+    return os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "").strip().lower() in ("1", "true", "yes")
+
+
 def build_gemini_client(
-    api_key: str,
+    api_key: Optional[str] = None,
     *,
     model: Optional[str] = None,
     timeout_seconds: Optional[float] = None,
+    vertexai: Optional[bool] = None,
 ) -> genai.Client:
     """Create a direct multimodal client with a finite HTTP deadline.
+
+    Routes through Vertex AI when *vertexai* is True, or when *api_key* is
+    omitted and ``GOOGLE_GENAI_USE_VERTEXAI`` is enabled in the environment;
+    otherwise authenticates to the Gemini Developer API with *api_key*.
 
     Pass ``model`` (key or API id) to get that model's deadline
     (:func:`multimodal_timeout_for`); an explicit ``timeout_seconds`` overrides it.
@@ -92,10 +109,26 @@ def build_gemini_client(
         timeout_seconds = multimodal_timeout_for(model)
     if timeout_seconds <= 0:
         raise ValueError("timeout_seconds must be positive")
-    client = genai.Client(
-        api_key=api_key,
-        http_options=types.HttpOptions(timeout=max(1, int(timeout_seconds * 1000))),
-    )
+    http_options = types.HttpOptions(timeout=max(1, int(timeout_seconds * 1000)))
+    use_vertex = vertexai if vertexai is not None else (api_key is None and use_vertex_ai())
+    if use_vertex:
+        project = os.getenv("GOOGLE_CLOUD_PROJECT", "").strip()
+        if not project:
+            raise ValueError(
+                "GOOGLE_GENAI_USE_VERTEXAI is set, but GOOGLE_CLOUD_PROJECT is missing"
+            )
+        location = os.getenv("GOOGLE_CLOUD_LOCATION", "global").strip() or "global"
+        client = genai.Client(
+            vertexai=True,
+            project=project,
+            location=location,
+            http_options=http_options,
+        )
+    else:
+        client = genai.Client(
+            api_key=api_key,
+            http_options=http_options,
+        )
     generate = client.models.generate_content
 
     def checked_generate_content(*, model, **kwargs):
@@ -152,9 +185,11 @@ def build_generation_config(
 ) -> types.GenerateContentConfig:
     """Build a ``GenerateContentConfig`` with consistent defaults.
 
-    Handles thinking-level resolution, safety settings, and optional
-    system instructions so that each pipeline does not have to repeat
-    this boilerplate.
+    Handles thinking-level resolution, safety settings, optional system
+    instructions, and the ``cacheControl.mode = "OFF"`` opt-out for models
+    marked ``disable_cache_writes`` in ``MODEL_REGISTRY`` (Gemini 4, where
+    automatic cache writes are billed at 1.25× from 2027-01-12) so that each
+    pipeline does not have to repeat this boilerplate.
 
     There is deliberately no ``temperature``: Google recommends sending none
     for Gemini 3, because a value below the 1.0 default "may lead to unexpected
@@ -175,6 +210,10 @@ def build_generation_config(
         "thinking_config": types.ThinkingConfig(thinking_level=level),
         "safety_settings": SAFETY_SETTINGS_NONE,
     }
+    if disables_cache_writes(model_name):
+        kwargs["http_options"] = types.HttpOptions(
+            extra_body={"cacheControl": {"mode": "OFF"}}
+        )
     if system_instruction is not None:
         kwargs["system_instruction"] = system_instruction
     if response_schema is not None:

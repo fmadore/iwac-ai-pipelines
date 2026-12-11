@@ -621,6 +621,14 @@ class MistralOcrClient:
 
     # -- public ------------------------------------------------------------
 
+    def process_page_bytes(self, pdf_bytes: bytes, name: str = "page.pdf") -> str:
+        """OCR a single-page PDF byte buffer and return normalised plain text."""
+        part = PdfPart(data=pdf_bytes, first_page_index=0, page_count=1)
+        pages, _ = self._process_part(part, name)
+        return "\n\n".join(
+            text for p in pages if (text := markdown_to_plain_text(p.get("markdown") or ""))
+        ).strip()
+
     def process_pdf(self, pdf_path: Path) -> OcrResult:
         """OCR a whole PDF, splitting it first when it exceeds the upload cap."""
         parts = split_pdf_for_upload(pdf_path)
