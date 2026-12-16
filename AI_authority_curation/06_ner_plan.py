@@ -68,7 +68,8 @@ import decision_log  # noqa: E402
 logger = logging.getLogger(__name__)
 console = Console()
 OUTPUT_DIR = Path(__file__).resolve().parent / "output"
-SITE = "https://islam.zmo.de/s/afrique_ouest/item/"
+#: The numeric page form: it answers with a 301 to the record's ``iwac-`` URL.
+SITE = "https://islam.zmo.de/afrique_ouest/item/"
 #: "Pays": the category every country record is part of.
 COUNTRY_CATEGORY_ID = 15835
 

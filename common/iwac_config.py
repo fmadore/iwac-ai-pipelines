@@ -11,7 +11,8 @@ installations — resolve unknown terms at runtime with
 ``OmekaClient.get_property_id()`` instead of guessing.
 """
 
-from typing import Dict, Iterable, List, Optional
+import re
+from typing import Any, Dict, Iterable, List, Optional
 
 # ---------------------------------------------------------------------------
 # Authority item sets (used by NER reconciliation and reference indexing)
@@ -112,6 +113,14 @@ IWAC_VOCABULARY_ID = 10
 #: published under ``westafrica`` for the English UI; the French site is the
 #: one cited, so it is the default.
 IWAC_SITE_SLUG = "afrique_ouest"
+
+#: The ``dcterms:identifier`` value that names an item's public page
+#: (``/afrique_ouest/item/iwac-index-0000607``, IWAC-SEO 1.9). Index and
+#: reference records carry Wikidata, ORCID or OpenAlex identifiers on the same
+#: property, often first, so the value is selected by this pattern. Item sets
+#: use ``iwac-collection-NNNNNNN``.
+IWAC_ITEM_IDENTIFIER_RE = re.compile(r"^iwac-(article|issue|video|document|image|reference|index)-[0-9]{7}$")
+IWAC_COLLECTION_IDENTIFIER_RE = re.compile(r"^iwac-collection-[0-9]{7}$")
 
 # ---------------------------------------------------------------------------
 # Authority items
@@ -324,17 +333,37 @@ def item_api_url(base_url: str, item_id: int) -> str:
     return f"{base_url.rstrip('/')}/items/{item_id}"
 
 
-def item_page_url(base_url: str, item_id: int, site_slug: str = IWAC_SITE_SLUG) -> str:
+def iwac_identifier(record: Dict[str, Any]) -> Optional[str]:
+    """The public ``iwac-…`` identifier of an item, or ``None``.
+
+    Only a value that is public on Omeka names the page; a private one would
+    be a URL the site does not serve.
+    """
+    for value in record.get("dcterms:identifier") or []:
+        if not isinstance(value, dict) or value.get("is_public") is False:
+            continue
+        text = str(value.get("@value") or "").strip()
+        if IWAC_ITEM_IDENTIFIER_RE.match(text):
+            return text
+    return None
+
+
+def item_page_url(base_url: str, item_id: int, site_slug: str = IWAC_SITE_SLUG, *,
+                  identifier: Optional[str] = None) -> str:
     """Build an item's *public page* URL from the client's base URL.
 
     ``OmekaClient.base_url`` always ends in ``/api``, which serves JSON; the
     human-readable record a citation should point at lives on the site path
     instead. Pass ``site_slug="westafrica"`` for the English UI.
+
+    The page is named by the item's ``iwac-`` identifier when the caller has
+    it (:func:`iwac_identifier`); the numeric form answers with a 301 to it,
+    so do not fetch a record only to prettify its link.
     """
     root = base_url.rstrip("/")
     if root.endswith("/api"):
         root = root[: -len("/api")]
-    return f"{root}/s/{site_slug}/item/{item_id}"
+    return f"{root}/{site_slug}/item/{identifier or item_id}"
 
 
 def select_model_key(default: Optional[str] = None) -> Optional[str]:

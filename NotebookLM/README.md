@@ -51,7 +51,7 @@ say which part they are:
 # Item Set: L'Observateur (ID 60638) — Part 1 of 3
 
 ## Le CERFI forme 68 jeunes à Kaya
-**Journal :** L'Observateur | **Date :** 2018-04-03 | **Pays :** Burkina Faso | **Item :** [2233](https://islam.zmo.de/s/afrique_ouest/item/2233)
+**Journal :** L'Observateur | **Date :** 2018-04-03 | **Pays :** Burkina Faso | **Item :** [2233](https://islam.zmo.de/afrique_ouest/item/iwac-article-0000003)
 
 Article text…
 

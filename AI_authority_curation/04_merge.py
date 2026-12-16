@@ -27,6 +27,11 @@ other way):
    curator's act, never this script's; the log also lists any field the loser
    holds that the survivor lacks, to copy by hand before deleting.
 
+Identifiers are never touched: the survivor is PATCHed whole and keeps its
+own, and the loser keeps its own until it is deleted. A record's ``iwac-``
+identifier is its public URL, so the log names both (``survivor_iwac_id``,
+``loser_iwac_id``): deleting the loser makes its URL a 404.
+
 Only items are scanned: a link from a media or an item set is not repointed.
 
 Usage:
@@ -50,6 +55,7 @@ from rich.console import Console
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.console_utils import count_table, standard_progress  # noqa: E402
+from common.iwac_config import iwac_identifier  # noqa: E402
 from common.log_redaction import configure_logging  # noqa: E402
 from common.omeka_client import OmekaClient  # noqa: E402
 from common.omeka_text_updater import open_backup  # noqa: E402
@@ -145,6 +151,8 @@ def merge_one(client: OmekaClient, survivor_id: int, loser_id: int, property_ids
     kind = kind_of(survivor)
     report = {"linking_items": len(links), "retargeted": 0, "dropped": 0, "moved_property": 0,
               "alternatives_added": len(names),
+              "survivor_iwac_id": iwac_identifier(survivor) or "",
+              "loser_iwac_id": iwac_identifier(loser) or "",
               "loser_fields_survivor_lacks": " ".join(extra_fields), "check_failures": 0}
     # The survivor is visited even when it does not link to the loser: it
     # gains the loser's names.
@@ -258,7 +266,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     columns = ["survivor_id", "loser_id", "status", "safe_to_delete", "linking_items", "retargeted",
                "dropped", "moved_property", "alternatives_added", "links_left_on_loser", "check_failures",
-               "loser_fields_survivor_lacks"]
+               "loser_fields_survivor_lacks", "survivor_iwac_id", "loser_iwac_id"]
     log_path = run_dir / f"merged_{'dryrun_' if guard.dry_run else ''}{datetime.now():%Y%m%dT%H%M%S}.csv"
     with log_path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="ignore")
@@ -277,6 +285,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         if unsafe:
             console.print(f"[red]Do NOT delete yet: links or checks still fail for {unsafe}. "
                           "See the log.[/]")
+    named = [f"{r['loser_id']} ({r['loser_iwac_id']})" for r in results if r.get("loser_iwac_id")]
+    if named:
+        console.print(f"[yellow]Public URLs that stop resolving once the loser is deleted: "
+                      f"{', '.join(named)}. Swap survivor and loser if the loser's is the one cited.[/]")
     console.print(f"Log: [cyan]{log_path}[/]")
     if not guard.dry_run:
         source = f"output/{run_dir.name}"

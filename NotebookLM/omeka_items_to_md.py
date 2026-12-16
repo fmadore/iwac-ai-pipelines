@@ -99,7 +99,7 @@ console = Console()
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.omeka_client import OmekaClient
 from common.checkpoint import atomic_write_text
-from common.iwac_config import item_page_url
+from common.iwac_config import item_page_url, iwac_identifier
 from common.log_redaction import configure_logging
 
 # Lightweight aliases to make intent clearer when reading types
@@ -405,7 +405,7 @@ def format_article(
 
     Example output:
         ## Article Title Here
-        **Journal :** L'Observateur | **Date :** 1998-02-16 | **Pays :** Bénin | **Item :** [2233](https://islam.zmo.de/s/afrique_ouest/item/2233)
+        **Journal :** L'Observateur | **Date :** 1998-02-16 | **Pays :** Bénin | **Item :** [2233](https://islam.zmo.de/afrique_ouest/item/iwac-article-0000003)
 
         **Résumé (IA) :** One or two sentences written by the summary pipeline.
 
@@ -432,7 +432,7 @@ def format_article(
         # The link is what makes a NotebookLM answer checkable against the
         # archive; without a client we still emit the bare ID to cite.
         if client:
-            url = item_page_url(client.base_url, item_id)
+            url = item_page_url(client.base_url, item_id, identifier=iwac_identifier(article))
             meta.append(f"**Item :** [{item_id}]({url})")
         else:
             meta.append(f"**Item :** {item_id}")

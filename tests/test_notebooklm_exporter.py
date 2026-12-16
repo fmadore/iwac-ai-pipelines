@@ -126,9 +126,35 @@ def test_article_is_h2_with_traceable_item_link():
     assert (
         "**Journal :** L'Observateur | **Date :** 2018-04-03 | "
         "**Pays :** Burkina Faso | "
-        "**Item :** [2233](https://islam.zmo.de/s/afrique_ouest/item/2233)"
+        "**Item :** [2233](https://islam.zmo.de/afrique_ouest/item/2233)"
     ) in markdown
     assert markdown.rstrip().endswith("---")
+
+
+def test_item_link_uses_the_public_iwac_identifier():
+    article = {**ARTICLE, "dcterms:identifier": [
+        {"type": "uri", "@id": "https://www.wikidata.org/wiki/Q1515", "is_public": True},
+        {"type": "literal", "@value": "iwac-article-0000003", "is_public": True},
+    ]}
+    markdown = exporter.format_article(article, _client(), "Burkina Faso")
+
+    assert "[2233](https://islam.zmo.de/afrique_ouest/item/iwac-article-0000003)" in markdown
+
+
+def test_iwac_identifier_selects_by_pattern_and_visibility():
+    from common.iwac_config import item_page_url, iwac_identifier
+
+    record = {"dcterms:identifier": [
+        {"@value": "0000-0002-1825-0097", "is_public": True},
+        {"@value": "iwac-index-0000607", "is_public": False},
+        {"@value": "iwac-index-00006071", "is_public": True},
+    ]}
+    assert iwac_identifier(record) is None
+    record["dcterms:identifier"].append({"@value": "iwac-index-0000608", "is_public": True})
+    assert iwac_identifier(record) == "iwac-index-0000608"
+    assert iwac_identifier({"dcterms:identifier": [{"@value": "iwac-collection-0000012"}]}) is None
+    assert (item_page_url("https://islam.zmo.de/api", 607, "westafrica", identifier="iwac-index-0000607")
+            == "https://islam.zmo.de/westafrica/item/iwac-index-0000607")
 
 
 def test_article_falls_back_to_bare_id_without_a_client():

@@ -32,6 +32,27 @@ the curator saying so. The plan and write scripts apply it themselves; your own
 reviews and chat decisions do not, so record them (`decision_log.py add`) as
 soon as they are written to the archive or refused.
 
+## Public links are the `iwac-` identifier
+
+Since 2026-12-16 (IWAC-SEO 1.9) a record's public page is named by its
+`iwac-` identifier: `https://islam.zmo.de/afrique_ouest/item/iwac-index-0000607`
+(English site `westafrica`; item sets `/item-set/iwac-collection-NNNNNNN`). The
+identifier is the public `dcterms:identifier` value matching
+`^iwac-(article|issue|video|document|image|reference|index)-[0-9]{7}$`. Index and
+reference records carry Wikidata, ORCID or OpenAlex values on the same property,
+often first, so select it by pattern (`common.iwac_config.iwac_identifier()`),
+never as the first value. A record without one is served at
+`/afrique_ouest/item/<o:id>`; for a record that has one, that numeric form and
+the old `/s/<slug>/…` URLs answer with a 301. Print and cite the identifier
+form: the `url` column in batches and plans already is, when the record has
+one. Media pages, admin URLs, the REST API, IIIF, `/cite/` and `/unapi` stay
+numeric, and `o:id` stays the key for every call, join and write.
+
+- Identifier → `o:id`: `GET /api/items?property[0][property]=dcterms:identifier&property[0][type]=eq&property[0][text]=iwac-index-0000607`
+  (`/api/item_sets` for a collection), or the same filter through
+  `client.get_items()`.
+- `o:id` → identifier: fetch the item and apply `iwac_identifier()`.
+
 ## Before the first live write
 
 - `iwac:descriptionModel` must be installed: v1.5 of
@@ -213,6 +234,20 @@ text is still the model's.
   question. If the curator agrees, create the category as a "Notice d'autorité"
   (set 267, template 3, class 244, `dcterms:type` → 67568), then put its id in
   `role_id`. The next collect run offers it to the reviewers.
+- **Never change or remove an `iwac-` identifier.** It is the record's public
+  URL, and no history of past identifiers is kept: a changed or removed value
+  turns every inbound link into a 404. A whole-item PATCH sends it back
+  unchanged, as every script here does. Records `07_create.py` makes get none;
+  IWAC-automation's `Identifiers.py` → `apply_identifiers.py` assigns them, and
+  a first identifier breaks nothing (the numeric URL then redirects to it).
+- **A merge decides which URL lives.** `04_merge.py` touches no identifier: the
+  survivor keeps its own, the loser keeps its own until the curator deletes it,
+  and from then on the loser's URL is a 404. The dry-run log carries
+  `survivor_iwac_id` and `loser_iwac_id` and prints the URLs a deletion will
+  break; weigh them with `linking_items` when the curator picks the survivor.
+  If `loser_fields_survivor_lacks` lists `dcterms:identifier`, do not copy the
+  loser's `iwac-` value across: giving it to a survivor that has none, after the
+  loser is deleted, keeps that URL alive, and is the curator's decision.
 - **Deleting is never part of this skill.** A merge leaves the loser in place;
   the curator deletes it, and only once `04_merge.py` has reported it **safe to
   delete**. That verdict comes after every linking item was repointed and
@@ -281,7 +316,8 @@ Dry run each before its live run, as separate invocations. Things the
 - **Pick the survivor from the merge dry run**, not from the titles: its
   `linking_items` and `loser_fields_survivor_lacks` columns showed that the
   bare "Kaaba" (76313) held 150 links, coordinates and Wikidata, so it
-  survived and the filed stub's description was copied over.
+  survived and the filed stub's description was copied over. The same dry
+  run now shows whose `iwac-` URL the merge retires.
 - A merged loser keeps its names until the curator deletes it, so those names
   stay ambiguous to the reconciler — and unlinked — until then.
 - `04_merge.py` copies the loser's names to the survivor as written, so a

@@ -66,7 +66,7 @@ dependencies = [
 # Keep tables below the bare keys above: TOML assigns every following key to the
 # most recent table header, so `[project.urls]` placed earlier would swallow them.
 [project.urls]
-Homepage = "https://islam.zmo.de/s/westafrica/"
+Homepage = "https://islam.zmo.de/westafrica/"
 Repository = "https://github.com/fmadore/iwac-ai-pipelines"
 Issues = "https://github.com/fmadore/iwac-ai-pipelines/issues"
 Dataset = "https://huggingface.co/datasets/fmadore/islam-west-africa-collection"

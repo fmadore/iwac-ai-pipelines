@@ -56,7 +56,7 @@ from rich.console import Console
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.console_utils import key_value_table, standard_progress  # noqa: E402
-from common.iwac_config import AUTHORITY_ITEM_SET_ID, item_page_url  # noqa: E402
+from common.iwac_config import AUTHORITY_ITEM_SET_ID, item_page_url, iwac_identifier  # noqa: E402
 from common.log_redaction import configure_logging  # noqa: E402
 from common.omeka_client import OmekaClient  # noqa: E402
 
@@ -102,7 +102,7 @@ def summarize_record(record: Dict[str, Any], base_url: str, counts: Dict[str, in
         "id": int(record["o:id"]),
         "title": names[0] if names else "",
         "alternatives": names[1:],
-        "url": item_page_url(base_url, int(record["o:id"])),
+        "url": item_page_url(base_url, int(record["o:id"]), identifier=iwac_identifier(record)),
         "linked_documents": counts,
     }
     for term in ("dcterms:description", "dcterms:isPartOf", "dcterms:spatial", "dcterms:relation",

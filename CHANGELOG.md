@@ -9,6 +9,21 @@ the changelog tells stories.
 
 ## Unreleased
 
+### 2026-12-16 — Public links follow the `iwac-` identifier (IWAC-SEO 1.9)
+
+- `common.iwac_config.item_page_url()` builds the new page form,
+  `/afrique_ouest/item/<iwac identifier>`, with no `/s/`; given no identifier it
+  falls back to `/afrique_ouest/item/<o:id>`, which redirects. The new
+  `iwac_identifier()` selects the public `dcterms:identifier` value by pattern,
+  never the first value. `AI_authority_curation/01_collect.py` and the NotebookLM
+  exporter, which hold the whole record, link the identifier form;
+  `06_ner_plan.py` links the numeric one. Site links in the READMEs,
+  `CITATION.cff` and `pyproject.toml` drop `/s/`.
+- `04_merge.py` logs `survivor_iwac_id` and `loser_iwac_id` and names the
+  public URLs a loser's deletion will break: an identifier is now a URL, and
+  the survivor choice decides which one lives. The merge itself never touched
+  identifiers and still does not.
+
 ### 2026-12-11 — Gemini Transcribe 1 (`AI_audio_summary/02c`)
 
 - Replaced `gemini-3.5-transcribe` with `gemini-transcribe-1` (GA) in

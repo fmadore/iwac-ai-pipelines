@@ -1,8 +1,8 @@
 # IWAC AI Pipelines
 
-Python workflows for processing the [Islam West Africa Collection](https://islam.zmo.de/s/westafrica/) (IWAC) using Large Language Models.
+Python workflows for processing the [Islam West Africa Collection](https://islam.zmo.de/westafrica/) (IWAC) using Large Language Models.
 
-[![Islam West Africa Collection](https://img.shields.io/badge/Collection-IWAC-blue)](https://islam.zmo.de/s/westafrica/)
+[![Islam West Africa Collection](https://img.shields.io/badge/Collection-IWAC-blue)](https://islam.zmo.de/westafrica/)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.21804210.svg)](https://doi.org/10.5281/zenodo.21804210)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -30,7 +30,7 @@ reconciliation and authority curation remain specific to this repository.
 
 ## Context
 
-The [Islam West Africa Collection](https://islam.zmo.de/s/westafrica/) is an open-access digital database documenting Islam and Muslim communities in Benin, Burkina Faso, Côte d'Ivoire, Niger, Nigeria, and Togo since the 1960s. It was created by [Frédérick Madore](https://www.frederickmadore.com/) and is hosted at the Leibniz-Zentrum Moderner Orient (ZMO) in Berlin. The collection grows continuously; research reports should state a dated source snapshot and distinguish documents from authority records when reporting counts.
+The [Islam West Africa Collection](https://islam.zmo.de/westafrica/) is an open-access digital database documenting Islam and Muslim communities in Benin, Burkina Faso, Côte d'Ivoire, Niger, Nigeria, and Togo since the 1960s. It was created by [Frédérick Madore](https://www.frederickmadore.com/) and is hosted at the Leibniz-Zentrum Moderner Orient (ZMO) in Berlin. The collection grows continuously; research reports should state a dated source snapshot and distinguish documents from authority records when reporting counts.
 
 At this scale, traditional manual processing — metadata tagging, OCR correction, entity identification — is no longer viable. These pipelines use LLMs from Google, OpenAI, Mistral and Anthropic, plus open-weights models (Qwen, DeepSeek, Gemma) reached through OpenRouter or served from your own GPU, to automate labour-intensive tasks that would otherwise leave much of the corpus inaccessible.
 
@@ -263,7 +263,7 @@ what is recorded is which model produced each stored value.
 
 ## Related Resources
 
-- [Islam West Africa Collection](https://islam.zmo.de/s/westafrica/) — The digital collection
+- [Islam West Africa Collection](https://islam.zmo.de/westafrica/) — The digital collection
 - [Kalamu](https://github.com/fmadore/Kalamu) — Desktop app (Windows, macOS) that runs these workflows through a graphical interface
 - [Leibniz-Zentrum Moderner Orient](https://www.zmo.de/en) — Host institution
 
