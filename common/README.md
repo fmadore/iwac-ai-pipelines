@@ -13,13 +13,13 @@ importable package (`pip install -e .`); pipeline scripts are run directly.
 | `link_update_cli.py`, `reconciliation_cli.py` | The link write step and the reconciliation run shared by NER and reference indexing | [Link Update and Reconciliation Runs](#link-update-and-reconciliation-runs-link_update_clipy-reconciliation_clipy) |
 | `reconciliation.py` | Matching of extracted terms against authority records: exact keys, ambiguity across sets, fuzzy candidates for review | — |
 | `write_guard.py` | The gate in front of every bulk write: `--dry-run`, `--yes`, pre-write backup, confirmation | [Write Guard](#write-guard-write_guardpy) |
-| `iwac_config.py` | Constants of the IWAC instance: property IDs, authority item sets, the model authority items | — |
+| `iwac_config.py` | Constants of the IWAC instance: property IDs, authority item sets, the model authority items; `require_property_ids()` stops a write whose property ID cannot be resolved | — |
 | `llm_registry.py` | The model catalogue, model tiers and per-model defaults; no SDK import | [LLM Provider Configuration Guide](#llm-provider-configuration-guide) |
 | `llm_provider.py` | Provider adapters behind one interface: `generate()`, `generate_structured()`, usage totals | [LLM Provider Configuration Guide](#llm-provider-configuration-guide) |
-| `gemini_utils.py` | Gemini client with a finite deadline and the served-model check, Files API upload, text extraction | — |
+| `gemini_utils.py` | Gemini client with a finite deadline and the served-model check, the choice between a Developer API key and Vertex AI, Files API upload, text extraction | [Gemini Parameters](#gemini-parameters) |
 | `gemini_page_processor.py` | The page-by-page PDF loop shared by OCR and HTR | [Gemini Page Processor](#gemini-page-processor-gemini_page_processorpy) |
 | `claude_page_processor.py` | The same loop with Claude reading each page; a refused page is recorded as failed, never re-run on another model | — |
-| `mistral_ocr.py` | Mistral Document AI: pinned model id checked against the served one, Markdown to plain text, block classification with block and page confidence, splitting of files over 50 MB, Batch API jobs at half price | — |
+| `mistral_ocr.py` | Mistral Document AI: pinned model id checked against the served one, tables put back in the page, Markdown to plain text, block classification with block and page confidence, splitting of files over 50 MB, Batch API jobs at half price | — |
 | `pdf_utils.py`, `pdf_downloader.py` | Parse a PDF once and serve single pages; the shared Omeka PDF download step | — |
 | `downloader.py` | Streaming download through a `.part` file | [Streaming Downloader](#streaming-downloader-downloaderpy) |
 | `ffmpeg_utils.py` | ffmpeg/ffprobe discovery, conversion, MIME lookup | [FFmpeg Utilities](#ffmpeg-utilities-ffmpeg_utilspy) |
@@ -28,7 +28,7 @@ importable package (`pip install -e .`); pipeline scripts are run directly.
 | `artifacts.py`, `run_context.py`, `outcomes.py`, `instrument.py` | Output sidecars with source and output hashes, the model context a run records, batch exit status, instrument identity for the sentiment panel | [Output sidecars](#output-sidecars-artifactspy-run_contextpy-outcomespy) |
 | `prompt_loader.py` | Discovery and selection among several `prompts/*.md` | — |
 | `log_redaction.py` | `configure_logging()` and credential redaction | [Logging](#logging-log_redactionpy) |
-| `console_utils.py` | The progress bar and tables every pipeline prints | [Console Utilities](#console-utilities-console_utilspy) |
+| `console_utils.py` | The progress bar, tables and early-stop panel every pipeline prints | [Console Utilities](#console-utilities-console_utilspy) |
 
 Modules without a section are documented in their own docstrings.
 
@@ -103,11 +103,14 @@ that name their folder, banner and file tags.
 
 - `reconciliation_cli.run_reconciliation(client, csv, subject_tag=...)` —
   spatial pass, subject + topic pass (built together so a term in both sets is
-  reported as ambiguous), fuzzy candidates for the rest.
+  reported as ambiguous), fuzzy candidates for the rest. A list with nothing
+  left to put in it is removed, so what is on disk belongs to the latest run.
 - `link_update_cli.run_link_update(args, output_dir=..., banner=..., backup_label=...)`
   — model provenance from the checkpoint (`--model` overrides, prompt otherwise),
   batch pre-fetch of every item named by the CSV, one `iwac:nerModel`
-  annotation per link added, `WriteGuard` gate and pre-write dump.
+  annotation per link added, `WriteGuard` gate and pre-write dump. Without
+  `--input` it takes the newest `*_reconciled.csv`, unless `AI_NER/02b` has
+  checked that file: it then lists the versions and asks for `--input`.
 
 ---
 
@@ -181,12 +184,17 @@ interrupted or failed regeneration therefore leaves old text on disk that no
 write step will accept. `read_artifact()` re-checks every hash; the `03` steps
 call `validated_model()` / `checkpoint_artifacts()`, which refuse a folder
 mixing two models or holding output the checkpoint does not vouch for.
+`artifact_matches(path, context, source_sha256)` answers whether a complete
+output came from this source under these settings, which is how a script skips
+what an earlier run finished.
 
 The context recorded is `run_context.model_context(option, config)`: the model
 and the configuration *after* the same clamping the client applies, so a record
 names the thinking level or reasoning effort the provider received, not the one
 the pipeline asked for. `outcomes.batch_exit_code()` makes a batch exit
-non-zero when any requested item failed, was missing, empty or incomplete. See
+non-zero when any requested item failed, was missing, empty or incomplete.
+`outcomes.pool_until_quota()` runs jobs on threads and cancels those still
+queued when the quota runs out, another model answers, or Ctrl-C is pressed. See
 [the pipeline contracts](../docs/PIPELINE_CONTRACTS.md) for what each pipeline
 writes.
 
@@ -225,7 +233,7 @@ mime = get_mime_type(Path("file.mp3"))  # "audio/mpeg"
 |---------------------|-------------|
 | `AUDIO_FORMATS` | `dict[str, str]` — 8 audio extension-to-MIME mappings |
 | `VIDEO_FORMATS` | `dict[str, str]` — 12 video extension-to-MIME mappings |
-| `AUDIO_EXPORT_FORMAT_MAP` | `dict[str, str]` — pydub export format names |
+| `AUDIO_EXPORT_FORMAT_MAP` | `dict[str, str]` — the ffmpeg muxer to export each extension with (`.aac` is `adts`) |
 | `get_ffmpeg_paths()` | Discover ffmpeg/ffprobe; returns `FFmpegPaths` namedtuple or `None` |
 | `setup_pydub()` | Import pydub and configure it with discovered paths; returns `bool` |
 | `is_video_file(path)` | Check extension against `VIDEO_FORMATS` + mimetypes fallback |
@@ -262,8 +270,9 @@ except APIError as e:
 
 | Component | Description |
 |-----------|-------------|
-| `QuotaExhaustedError` | Exception signalling daily/billing quota is hit — pipeline should stop |
-| `is_quota_exhausted(error)` | Returns `True` for daily quota exhaustion (429 + quota indicators), `False` for transient rate limits |
+| `QuotaExhaustedError` | A daily quota or the account's credit is used up — the pipeline should stop. `ServedModelMismatchError` subclasses it |
+| `is_quota_exhausted(error)` | `True` for a used-up quota or an empty account, `False` for a transient rate limit |
+| `is_mistral_quota_exhausted(error)` | The same for Mistral's errors |
 | `RateLimiter(rpm, logger)` | Proactive throttler; `wait()` sleeps to space requests at `60/rpm` second intervals |
 
 ### Quota Detection
@@ -272,7 +281,18 @@ The `is_quota_exhausted()` function distinguishes between:
 - **Transient rate limits** (per-minute): worth retrying after a short delay
 - **Quota exhaustion** (per-day, billing): stop immediately; retrying is pointless
 
-Detection is based on the HTTP status (429, or 402 for a billing stop) plus message patterns that name a *daily* or *billing* quota — `"exceeded your current quota"`, `"requests_per_model_per_day"` and the like. The bare `RESOURCE_EXHAUSTED` status is deliberately **not** enough: Gemini uses it for per-minute throttling too, and a throttle is not an exhausted quota. A 429 that carries a `retryDelay` is treated as transient. `is_mistral_quota_exhausted()` applies the same idea to Mistral's error shape.
+What counts as exhausted, by HTTP status:
+
+| Status | Exhausted when |
+|---|---|
+| 402 | always |
+| 400 | the message says `credit balance` or `API usage limits` — Anthropic, on an empty balance or a spending limit |
+| 403 | the message says `limit exceeded` — OpenRouter, once the credit limit of a key or workspace is used up |
+| 429 | the message names a daily or billing quota. OpenAI's `insufficient_quota` always; its `rate_limit_exceeded` only when the limit is per day |
+
+A 429 that states a wait of five minutes or less is transient whatever else it says, because Google words a per-minute throttle exactly like an exhausted quota. The bare `RESOURCE_EXHAUSTED` status is **not** enough for the same reason. `is_mistral_quota_exhausted()` reads Mistral's 402 and 429.
+
+The six text adapters in `llm_provider.py` raise `QuotaExhaustedError` themselves, so a text pipeline only has to let it through. `console_utils.stop_panel(error)` prints what stopped the run.
 
 ---
 
@@ -303,22 +323,26 @@ Features:
 The page-by-page Gemini PDF loop, shared by `AI_ocr_extraction/02` and
 `AI_htr_extraction`. Handles splitting the PDF, the inline→Files-API fallback,
 retrying only transient failures, interpreting `finish_reason`, joining pages
-with `--- Page N ---` markers, and aborting the batch on quota exhaustion.
+with `--- Page N ---` markers, skipping PDFs an earlier run finished, and
+aborting the batch on quota exhaustion.
 
 ```python
-from common.gemini_page_processor import GeminiPageProcessor, PagePolicy, process_pdf_batch
+from common.gemini_page_processor import (
+    GeminiPageProcessor, PageFallback, PagePolicy, process_pdf_batch,
+)
 
 processor = GeminiPageProcessor(
     client, model_name, generation_config,
     PagePolicy(
         user_prompt="Transcribe this page.",
         media_resolution="HIGH",   # per-Part; a PDF page accepts at most HIGH
-        on_blocked=my_recitation_fallback,  # optional
+        on_blocked=ask_again_in_other_words,           # optional: the same model
+        fallback=PageFallback("mistral-ocr-4-1", read_page),  # optional: another model
     ),
     rate_limiter=RateLimiter(rpm),
     console=console,
 )
-batch = process_pdf_batch(processor, pdf_files, output_dir, progress=progress)
+batch = process_pdf_batch(processor, pdf_files, output_dir, progress=progress, force=args.force)
 ```
 
 Behaviour worth knowing:
@@ -329,14 +353,23 @@ Behaviour worth knowing:
   and HTR asked for it, so every inline request failed and every page fell back
   to an upload that carried no resolution at all — read at the default MEDIUM.
 - Inline requests are gated on `INLINE_REQUEST_LIMIT_BYTES`, not a hand-picked
-  megabyte figure. Larger pages go straight to the Files API.
-- The inline attempt is made once. Any failure there, transient or not, falls
-  through to the Files API path, which is the one that retries (429/500/503 only,
-  with backoff).
+  megabyte figure. Larger pages go straight to the Files API. Vertex AI has no
+  Files API, so there every page goes inline.
+- Each path tries up to `PagePolicy.max_retries` times, with backoff, on
+  transient errors only (429/500/503, a timeout, a lost connection). A page that
+  fails inline is then tried through the Files API.
 - `MAX_TOKENS` salvages the partial transcription and appends
   `gemini_utils.TRUNCATION_MARKER` — the same marker audio and YouTube
   transcripts carry.
-- `RECITATION` calls `PagePolicy.on_blocked` if set, otherwise skips the page.
+- `RECITATION`, and `MAX_TOKENS` before the first word, are answers rather than
+  failed requests (`PageNotRead`): the page is not sent again. On `RECITATION`,
+  `on_blocked` first asks the same model in other words.
+- `PagePolicy.fallback` hands the pages still unread to another model. The
+  sidecar lists them (`fallback_pages`, `fallback_model`) and the document stays
+  in `partial/`, because the write step records one model per text.
+- A PDF whose text is already complete under the same model, prompt and settings
+  is skipped (`PdfResult.skipped`); `force=True` reads it again.
+- `BatchResult.stop_error` holds what ended the batch early, for `stop_panel()`.
 - Failures are recorded in `PdfResult`, never written into the output text — an
   `[ERROR: ...]` placeholder in an archival transcript would end up in Omeka.
 - No output file is written unless at least one page succeeded, so `PdfResult.ok`
@@ -385,6 +418,12 @@ returns the same as an `{item_id: text}` map); build `TextUpdate` objects
 yourself when items are matched some other way (the transcription updater
 resolves `dcterms:identifier` first).
 
+Transcripts carry no sidecar; their `Generated using:` header names the model.
+`model_key_from_generators()` turns the headers of a batch into the key to
+annotate with. It refuses a folder holding two models' transcripts, and a model
+without an authority item unless `--model` was passed. The audio and YouTube
+`03` steps use it.
+
 ### Several values on one property
 
 `PropertyTarget.language` writes `@language` and, more importantly, decides
@@ -423,7 +462,8 @@ property and language and per Omeka instance, in an append-only JSONL file.
 `already_written(update, target)` lets a step skip unchanged output without a
 GET. `held_back_reason(update, target, item)` passed as `run_text_updates(check=...)`
 refuses to overwrite a value the step did not write (status `held_back`), and
-`record()` passed through `on_result` keeps the ledger current. `AI_summary/03`
+`record()` passed through `on_result` keeps the ledger current. A run that
+writes one language leaves the other's record as it was. `AI_summary/03`
 uses it; the other `03` steps do not yet.
 
 ### Pre-write backup
@@ -486,13 +526,18 @@ console.print(key_value_table([("Model", "gemini-3.8-flash"), ("Items", "42")]))
 Rows whose value is `None` are skipped, so optional settings can be expressed
 inline rather than guarded with an `if` around each `add_row`.
 
+`stop_panel(error)` is what a script prints when a `QuotaExhaustedError` ends its
+run: it says whether the quota or credit is used up or another model answered,
+since only the first is fixed by waiting.
+
 ---
 
 ## Streaming Downloader (`downloader.py`)
 
 `stream_download(url, path, timeout=...)` — writes to a `.part` temp file and
 moves it into place on success (`Path.replace`, so a stale copy is overwritten on
-Windows too), checking `Content-Length` where the server provides it. Used
+Windows too), checking `Content-Length` where the server provides it and the
+transfer is not compressed (the header then counts the compressed bytes). Used
 by `pdf_downloader.py` and `AI_audio_summary/01`. The temp file is the point:
 these pipelines re-run against the same output directory, and a transfer
 interrupted halfway must not be mistaken for a finished file next time.
@@ -682,9 +727,9 @@ Each provider gets the Pydantic class itself, not `model_json_schema()`:
 
 | Provider | Call |
 |---|---|
-| OpenAI | `responses.parse(text_format=Model)` |
+| OpenAI | `responses.create(text={"format": …})`, with the schema from `type_to_response_format_param(Model)` |
 | Gemini | `GenerateContentConfig(response_schema=Model)` |
-| Mistral | `chat.parse(response_format=Model)`; with reasoning on, `chat.complete(response_format=response_format_from_pydantic_model(Model))` |
+| Mistral | `chat.complete(response_format=response_format_from_pydantic_model(Model))` |
 | Anthropic | `messages.create(output_config={"format": {"type": "json_schema", "schema": anthropic.transform_schema(Model)}})` |
 | OpenRouter / Self-hosted | `chat.completions.create(response_format=type_to_response_format_param(Model))` |
 
@@ -698,25 +743,19 @@ This matters for OpenAI in particular. Its `strict` mode requires
 `required`, and `model_json_schema()` emits neither — it drops any field that has
 a default from `required`. Passing that raw schema with `strict: true` is rejected
 by the API, and a caller's retry loop will report it as a generic failure.
-`responses.parse()` runs the SDK's own `to_strict_json_schema()` transform, so the
-schema is always valid.
+The SDK's `type_to_response_format_param` applies the same
+`to_strict_json_schema()` transform as its `parse()` helpers, so the schema is
+always valid.
 
-The two open-model clients run **the same transform** — via the SDK's
-`type_to_response_format_param`, so the request is byte-identical to what
-`parse()` sent — but issue it through `create()` and validate the response
-themselves. The reason is in the next paragraph, and it is not a style
-preference: `parse()` validates `message.content` and *raises* before returning,
-so a model that fences its JSON produced a `ValidationError` that no fallback
-could catch. Reintroducing `parse()` on these two clients silently removes the
-recovery below; `test_structured_output_never_delegates_parsing_to_the_sdk`
-guards against it.
-
-The Anthropic client avoids `messages.parse()` for the same reason. `parse()`
-validates every text block before it returns, so a refused answer
-(`stop_reason: "refusal"`, which Claude Haiku 5.5's safety classifiers can
-return with HTTP 200) or a cut-off one shows up as a bare `ValidationError`.
-The client sends the SDK's own `transform_schema()` output through `create()`,
-checks `stop_reason`, and validates afterwards.
+**No client calls an SDK's `parse()`.** That helper validates the text and
+raises before returning, so three different answers all look like malformed
+JSON and get retried: one cut off at the output limit, a refusal, and an open
+model's JSON inside a Markdown fence. Each client sends the schema `parse()` would
+send, checks why the model stopped ([Truncated answers](#truncated-answers),
+[Blocked answers](#blocked-answers)), and validates afterwards. The two
+open-model clients also unwrap the JSON first (see
+[OpenRouter Parameters](#openrouter-parameters));
+`test_structured_output_never_delegates_parsing_to_the_sdk` guards that.
 
 ## Configuration Parameters
 
@@ -725,7 +764,8 @@ checks `stop_reason`, and validates afterwards.
 Every client checks why the model stopped. When it ran out of output room (or
 the provider cut the answer), `generate()` and `generate_structured()` raise
 `TruncatedOutputError` instead of returning the partial text, which reads as a
-complete answer. The check reads OpenAI's `status: "incomplete"`, Gemini's
+complete answer. The check reads OpenAI's `status: "incomplete"` (with or
+without a stated reason; a `failed` or `cancelled` response raises too), Gemini's
 `finish_reason: MAX_TOKENS`, Anthropic's `stop_reason: "max_tokens"` and the
 chat-completions `finish_reason: "length"` that Mistral, OpenRouter and vLLM
 report. Claude's thinking counts toward its 16K `max_tokens`. It is a `retry.PermanentError`, so
@@ -753,14 +793,15 @@ summary, which NER, summarisation and reference enrichment print.
 
 | Parameter | Values | Default | Description |
 |-----------|--------|---------|-------------|
-| `reasoning_effort` | `"none"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"` | `"low"` | Controls reasoning depth and quality. `"none"` makes the model behave like a non-reasoning one — the cheapest option for mechanical work |
+| `reasoning_effort` | `"none"`, `"low"`, `"medium"`, `"high"`, `"xhigh"`, `"max"` | `"low"` | Controls reasoning depth and quality. `"none"` makes the model behave like a non-reasoning one — the cheapest option for mechanical work. GPT-6.1 Sol and GPT-6.2 have no `"none"`: they are sent `"low"`, their lowest level |
 | `text_verbosity` | `"low"`, `"medium"`, `"high"` | `"low"` | Controls response length and detail |
 | `store` | `True`, `False` | `False` | Whether OpenAI retains the request/response server-side. Off by default: these pipelines send full archival documents |
 
 The Responses client never sends `temperature`: the GPT-5.6 and GPT-6 reasoning
 models do not take one. Use `reasoning_effort` and `text_verbosity`. `service_tier`
 is sent only when set — `"flex"` runs at roughly batch price with slower,
-occasionally refused completions (`AI_summary/02 --service-tier flex`).
+occasionally refused completions (`AI_summary/02 --service-tier flex`). Only the
+final answer is returned: a `commentary` message that comes before it is left out.
 
 The system prompt goes in a `developer` message whose text part carries the
 request's only `prompt_cache_breakpoint`, with `prompt_cache_options.mode =
@@ -829,6 +870,13 @@ longer accept a bare `temperature=` at all.
 
 ### Gemini Parameters
 
+With `GOOGLE_GENAI_USE_VERTEXAI=1` and `GOOGLE_CLOUD_PROJECT` set, Gemini models
+in the text pipelines and `AI_ocr_extraction/02_gemini_ocr_processor.py` go
+through Vertex AI, on your Google Cloud credentials. Every other Gemini script
+passes its `GEMINI_API_KEY`, which always goes to the Developer API
+(`gemini_utils.gemini_backend()`): Vertex AI refuses such a key, and has no
+Files API, which most of those scripts upload through.
+
 Gemini and Gemma models use `thinking_level` to control how much reasoning the
 model does before answering. Thinking cannot be disabled — these models always
 reason to some degree.
@@ -864,7 +912,8 @@ The reasoning models take `reasoning_effort`, each from its own declared ladder
 `high` (`low` and `medium` are 400s), so a request for `medium` or above is sent
 as `high` and anything lower as `none`, and the run record says so. Large 4
 declares `low`/`medium`/`high`, and the open-weights models Mistral hosts (GLM 5.3,
-GLM 5.3 Flash, DeepSeek V4.1 Flash) `low`/`high`/`max`. Large 3 and Ministral 3
+GLM 5.3 Flash, DeepSeek V4.1 Flash) `low`/`high`/`max`; these four have no `none`,
+so a request for `none` or `minimal` is sent as `low`. Large 3 and Ministral 3
 are sent no effort at all. Each model's `temperature` comes from `MODEL_REGISTRY`.
 
 **Available Mistral Models**:
@@ -874,11 +923,8 @@ are sent no effort at all. Each model's `temperature` comes from `MODEL_REGISTRY
 - **`mistral-small`**: Mistral Small 4 — hybrid reasoning; accepts `reasoning_effort` `none` or `high`
 - **`glm-5.3-mistral`**, **`glm-5.3-flash-mistral`**, **`deepseek-v4.1-flash-mistral`**: open weights served by Mistral, in OCR correction only
 
-**Note**: Structured output uses `client.chat.parse()`. With reasoning on, the
-reply arrives as a list of thinking and text chunks that `parse()` cannot read
-(`TypeError: Unexpected type for message.content`), so the adapter calls
-`chat.complete()` with the same schema — `mistralai.extra.response_format_from_pydantic_model`,
-as `parse()` uses — and validates the text chunk itself.
+**Note**: With reasoning on, the reply is a list of thinking and text chunks
+instead of a string. The adapter keeps the text chunks.
 
 ### OpenRouter Parameters
 
@@ -1034,7 +1080,7 @@ A: The Responses client never sends one — the GPT-5.6 and GPT-6 reasoning mode
 A: The checkpoint or `.artifact.json` beside the output records them, after clamping (`run_context.model_context`). For a live view, `configure_logging(logging.DEBUG)` (`common.log_redaction`) at the top of `main()` logs each request's parameters and every substitution a clamp makes.
 
 **Q: What model keys can I use with `--model`?**  
-A: Use registry keys like `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, `mistral-large`, `ministral-14b`. Common aliases like `openai`, `luna`, `terra`, `sol`, `astra`, `gemini`, `hydrogen`, `neon`, `carbon`, `mistral` also work, as do the retired `gpt-5-mini` / `gpt-5.1` keys.
+A: Use registry keys like `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.1-terra`, `gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-4-neon`, `gemini-4-carbon`, `mistral-large-4`, `ministral-14b`, within the tier the pipeline offers (`--help` lists it). Common aliases like `openai`, `luna`, `terra`, `sol`, `astra`, `gemini`, `hydrogen`, `neon`, `carbon`, `mistral` also work, as do the retired `gpt-5-mini` / `gpt-5.1` keys.
 
 **Q: How do I restrict which models a pipeline can use?**  
 A: Pass a tier as `allowed_keys`, so retiring a model stays a one-line change in `llm_registry`:

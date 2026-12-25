@@ -213,6 +213,25 @@ Per-call latency was not measured separately; 3,497 items/hour at concurrency 6
 puts an item's whole cycle (Omeka read, model call, PATCH) near 6 s, Luna's
 range. Cost is not yet read from the Anthropic console.
 
+## Mistral Small 4
+
+Read in the published dataset on 2026-12-25: of the 412 articles this member
+marked *Non abordé*, 158 also carry a subjectivité, and 13 of those a polarité.
+The prompt rules both out, and no other member did it.
+
+| Subjectivité beside *Non abordé* | Articles |
+|---|---|
+| Très objectif | 102 |
+| Très subjectif | 41 |
+| Plutôt objectif | 8 |
+| Plutôt subjectif | 6 |
+| Mixte | 1 |
+
+Until that day the validator checked only the converse. It now rejects both and
+the model is asked again. The published values are unchanged; finding and
+redoing them is described in
+[docs/PENDING.md](../docs/PENDING.md#mistral-small-answers-that-contradict-themselves).
+
 ## Panel composition
 
 **Size parity.** The open-weights members' active parameter counts are 6.5B
@@ -270,7 +289,9 @@ recognised 402 as terminal, so each remaining call was retried three times with
 backoff: the run produced **823 identical failures** and reported them as model
 misbehaviour, and a retry reproduced exactly 823 again. Since then a 402, or a
 429 that names a daily or billing cap, stops `01` on the first occurrence with
-exit 2.
+exit 2. Since 2026-12-25 so do Anthropic's 400 for an empty balance, OpenRouter's
+403 for a key at its limit, and an answer from another model than the one asked
+for.
 
 ## The prompt
 

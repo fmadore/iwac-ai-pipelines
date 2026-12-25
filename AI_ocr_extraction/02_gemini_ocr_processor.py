@@ -18,7 +18,9 @@ Usage:
     python 02_gemini_ocr_processor.py --force    # redo PDFs that are already done
 
 Requirements:
-    - Environment variable: GEMINI_API_KEY, or ANTHROPIC_API_KEY for Claude
+    - Environment variable: GEMINI_API_KEY, or ANTHROPIC_API_KEY for Claude.
+      GOOGLE_GENAI_USE_VERTEXAI=1 with GOOGLE_CLOUD_PROJECT runs Gemini on
+      Vertex AI instead; MISTRAL_API_KEY for --recitation-fallback mistral
     - PDF files in the PDF/ directory
     - OCR system prompt in ocr_system_prompt.md
 

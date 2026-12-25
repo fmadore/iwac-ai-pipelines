@@ -37,6 +37,10 @@ It is never represented by an `[ERROR: ...]` placeholder in the text: that strin
 would otherwise be uploaded to Omeka as page content. A document with a failed
 or truncated page goes to `partial/` instead and is not uploadable.
 
+A PDF whose transcript is already complete under the same model, language prompt
+and settings is skipped, so running the script again after a stop continues
+where it left off. `--force` reads everything again.
+
 There is no `03` step here. Copy each finished `.txt` **together with its
 `.txt.artifact.json` sidecar** into `AI_ocr_extraction/OCR_Results/` and run
 `AI_ocr_extraction/03_omeka_content_updater.py`, which writes `bibo:content`
@@ -117,7 +121,7 @@ Edit the prompt files to adjust transcription behaviour:
 | Empty transcriptions | Try a different model (Gemini 4 Carbon for difficult scripts) |
 | Safety/copyright blocks | Check logs; some content may be filtered |
 | Wrong language detected | Use specific language mode instead of Multilingual |
-| Quota exhausted | Pipeline stops immediately and saves partial results; wait for daily reset |
+| Quota or credit exhausted | Pipeline stops immediately and saves partial results; run the same command again after the reset or top-up |
 | Transient rate limits | Retried automatically with exponential backoff |
 
 ## Publication workflow

@@ -145,6 +145,8 @@ OMEKA_KEY_CREDENTIAL=your_credential
 
 - **Automatic retry**: Failed pages retry 3 times with exponential backoff
 - **Progressive saving**: Each page saved immediately; interrupted runs resume from last checkpoint
+- **Finished magazines**: Skipped when their index was made from the same PDF, models and prompts; `--force` redoes them and discards their saved pages
+- **Changed model or prompt**: Pages saved by another run stop that magazine instead of being mixed in; `--force` discards them
 - **Failed pages**: Marked with placeholder text, don't block the pipeline
 
 ## Customization

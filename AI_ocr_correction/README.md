@@ -53,6 +53,8 @@ python 02_correct_alto_xml.py --model gemini-3.8-flash
 
 ## Supported Models
 
+The main choices; `--help` lists every key `--model` accepts.
+
 | Model | Speed | Best For |
 |-------|-------|----------|
 | `gemini-3.8-flash` | Fast | Bulk processing; spends more tokens by design |
@@ -63,7 +65,7 @@ python 02_correct_alto_xml.py --model gemini-3.8-flash
 | `gpt-6.1-terra` | Medium | Half GPT-6.2 Sol's price |
 | `gpt-6.2-sol` | Slower | Higher quality |
 | `gpt-6.2-astra` | Slowest | OpenAI's most capable tier; $8/$40 per 1M |
-| `mistral-large` | Medium | European languages |
+| `mistral-large-4` | Medium | European languages; 1M context |
 | `ministral-14b` | Fast | Budget option |
 | `mistral-small` | Fast | Hybrid reasoning, between the two above |
 | `qwen3.5-moe` | Fast | Cheapest bulk option (via OpenRouter) |

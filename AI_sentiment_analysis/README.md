@@ -39,8 +39,9 @@ objectif*, *Mixte*, *Plutôt subjectif*, *Très subjectif*.
 *Positif*, *Neutre*, *Négatif*, *Très négatif*, *Non applicable*.
 
 When centralité is *Non abordé*, subjectivité is null and polarité is *Non
-applicable*. The schema's validator also rejects the converse: a null
-subjectivité beside any other centralité.
+applicable*. The schema's validator rejects an answer that breaks this, and also
+the converse: a null subjectivité beside any other centralité. The model is then
+asked again.
 
 Generation 2 asks for subjectivité as a **label**; generation 1 asked for an
 integer 1–5. Subjectivité was the one dimension requested as a number and by a
@@ -348,7 +349,10 @@ ways a diff does not predict. Every member of the current panel ran
 
 The prompt states that *Non abordé* implies a null subjectivité, but not the
 converse; that rule lives only in the schema validator. It is the rule Qwen3.8's
-153 unannotated articles fail, and a write-up of that member should say so.
+153 unannotated articles fail, and a write-up of that member should say so. The
+rule the prompt does state was not checked before 2026-12-25, and Mistral Small's
+published answers break it on 158 articles
+([PANEL_RECORD.md](PANEL_RECORD.md#mistral-small-4)).
 
 ## Omeka properties and vocabulary
 
