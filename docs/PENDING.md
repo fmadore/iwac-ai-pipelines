@@ -81,6 +81,17 @@ it. Closes when:
    page with a non-empty `tables`: `02_mistral_blocks_processor.py --item-id
    <id> --force`.
 
+## OCR texts that Mistral partly read
+
+From 2026-12-11 to 2026-12-25, `AI_ocr_extraction/02_gemini_ocr_processor.py
+--recitation-fallback mistral` left no trace of the pages Mistral read. Such a
+document counts as complete and as Gemini's, so a re-run skips it and step 03
+names the wrong model. Only `AI_ocr_extraction/log/ocr_gemini_pdf.log` tells:
+each of those pages is a line with `RECITATION recovered via`, and the next
+`PDF <name>:` line after it names the document. Closes when the log has no such
+line, or when each of those documents has been read again by one model
+(`--force`) and uploaded again if it already was.
+
 ## Mistral Small answers that contradict themselves
 
 Of the 412 articles Mistral Small marked *Non abordé*, 158 also carry a

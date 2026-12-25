@@ -33,6 +33,8 @@ live run or a curator's decision is in [docs/PENDING.md](docs/PENDING.md).
   `--language French` writes a code, which step 04 can link.
 - `AI_htr_extraction`: a page cut off after a rephrased request is marked
   truncated, so its document no longer counts as complete.
+- `AI_ocr_multiview/02` reused page readings made at another thinking level. It
+  now reads those pages again.
 - `AI_audio_summary/02c`: a loop in an undiarized transcript is reported as left
   in the text. It was reported as collapsed.
 - A summary run that writes one language keeps the other's entry in the upload

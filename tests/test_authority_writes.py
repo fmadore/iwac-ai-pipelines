@@ -273,7 +273,7 @@ def test_the_creation_step_reads_excel_files_and_reports_what_is_unsettled(tmp_p
     # A creation whose result never came back stops the run, without a traceback.
     client.create_item = lambda payload: None
     assert run("Hadj", "--yes") == 1
-    assert "pending" in json.loads(next((tmp_path / "out").glob("authority_*.json")).read_text())["entries"].values()
+    assert "pending" in json.loads(next((tmp_path / "out").glob("authority_*.json")).read_text(encoding="utf-8"))["entries"].values()
     capsys.readouterr()
     assert run("Hadj", "--yes") == 1
     assert "Unresolved prior creation" in " ".join(capsys.readouterr().out.split())
