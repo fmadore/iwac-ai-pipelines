@@ -62,6 +62,7 @@ from dotenv import load_dotenv
 # Add repo root to path for shared imports
 import sys as _sys
 _sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from common.console_utils import stop_panel
 from common.gemini_utils import (
     build_gemini_client,
     delete_uploaded_file,
@@ -606,11 +607,14 @@ class GeminiTranscribeTranscriber(TranscriberBase):
                 words.extend(segment_words)
 
                 # Only a body built from the words can be repaired; without
-                # diarization it is output_text, and a loop there stays.
+                # diarization it is output_text, and a loop there stays, so
+                # nothing below may call it collapsed.
                 kept, segment_loops = collapse_loops(segment_words)
+                found = ("Collapsed a loop" if self.diarize else
+                         "Loop left in the text (only a diarized transcript can be cut)")
                 for loop in segment_loops:
                     console.print(
-                        f"[yellow]⚠[/] Collapsed a loop at {format_clock(loop['start'])}: "
+                        f"[yellow]⚠[/] {found} at {format_clock(loop['start'])}: "
                         f"«{loop['phrase'][:80]}» ×{loop['repeats']} "
                         f"({loop['words_per_second'] or 'all at one instant'} words/s)"
                     )
@@ -629,7 +633,7 @@ class GeminiTranscribeTranscriber(TranscriberBase):
 
             payload = self._build_payload(audio_path, text, words, duration, total)
             if loops:
-                payload["collapsed_loops"] = loops
+                payload["collapsed_loops" if self.diarize else "loops_left_in_text"] = loops
             return text, payload
 
         finally:
@@ -754,8 +758,9 @@ class GeminiTranscribeTranscriber(TranscriberBase):
             extra_fields.append(("Custom Vocabulary", f"{len(self.custom_vocabulary)} term(s)"))
         if payload.get("detected_languages"):
             extra_fields.append(("Detected Languages", ", ".join(payload["detected_languages"])))
-        if payload.get("collapsed_loops"):
-            extra_fields.append(("Loops collapsed", str(len(payload["collapsed_loops"]))))
+        for key, label in (("collapsed_loops", "Loops collapsed"), ("loops_left_in_text", "Loops left in text")):
+            if payload.get(key):
+                extra_fields.append((label, str(len(payload[key]))))
         txt_file = self.save_transcription(
             text,
             audio_path,
@@ -1053,8 +1058,7 @@ def main():
         )
 
     except QuotaExhaustedError as e:
-        console.print(f"\n[red]✗ Quota exhausted:[/] {e}")
-        console.print("[dim]Completed transcriptions were saved; rerun to continue.[/]")
+        console.print(stop_panel(e))
 
     except ValueError as e:
         console.print(f"\n[red]✗ Configuration Error:[/] {e}")

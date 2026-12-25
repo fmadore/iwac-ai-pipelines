@@ -62,7 +62,7 @@ from rich import box
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common.checkpoint import CheckpointMismatch, JsonCheckpoint, sha256_text
-from common.console_utils import count_table, key_value_table, standard_progress
+from common.console_utils import count_table, key_value_table, standard_progress, stop_panel
 from common.gemini_utils import (
     TRUNCATION_MARKER,
     build_gemini_client,
@@ -794,7 +794,9 @@ def write_language_report(output_dir: Path, results: List[VideoResult]) -> Optio
     return path
 
 
-def print_summary(results: List[VideoResult], output_dir: Path, *, quota_stopped: bool) -> None:
+def print_summary(
+    results: List[VideoResult], output_dir: Path, *, stopped_by: Optional[QuotaExhaustedError]
+) -> None:
     counts: Dict[str, int] = {}
     for result in results:
         counts[result.status] = counts.get(result.status, 0) + 1
@@ -831,11 +833,9 @@ def print_summary(results: List[VideoResult], output_dir: Path, *, quota_stopped
             "region-blocked. Gemini can only read public videos, so those items need "
             "a deposited media file and the AI_audio_summary path instead."
         )
-    if quota_stopped:
-        console.print(
-            "\n[red bold]Daily quota exhausted — stopped early.[/] Everything "
-            "transcribed so far is saved; re-run after the reset to continue."
-        )
+    if stopped_by is not None:
+        console.print()
+        console.print(stop_panel(stopped_by))
     else:
         mismatches = [
             result for result in results
@@ -921,36 +921,38 @@ def main() -> int:
             return 0
 
         results: List[VideoResult] = []
-        quota_stopped = False
+        stopped_by: Optional[QuotaExhaustedError] = None
 
-        with standard_progress(console, show_eta=True) as progress:
-            task = progress.add_task("[cyan]Transcribing...", total=len(pending))
-            for video in pending:
-                try:
-                    result = transcriber.transcribe_video(video, args.output_dir)
-                    results.append(result)
-                    if result.complete and result.output_file:
-                        checkpoint.mark(
-                            str(video.item_id),
-                            work_fingerprint(video, result.chunks_total),
-                        )
-                except QuotaExhaustedError as exc:
-                    LOGGER.error("Quota exhausted: %s", exc)
-                    quota_stopped = True
-                    break
-                except KeyboardInterrupt:
-                    raise
-                except Exception as exc:
-                    console.print(f"  [red]✗[/] Item {video.item_id} failed: {exc}")
-                    LOGGER.exception("Unexpected error on item %s", video.item_id)
-                    results.append(VideoResult(
-                        video=video, status="failed", reason=type(exc).__name__
-                    ))
-                progress.update(task, advance=1)
+        try:
+            with standard_progress(console, show_eta=True) as progress:
+                task = progress.add_task("[cyan]Transcribing...", total=len(pending))
+                for video in pending:
+                    try:
+                        result = transcriber.transcribe_video(video, args.output_dir)
+                        results.append(result)
+                        if result.complete and result.output_file:
+                            checkpoint.mark(
+                                str(video.item_id),
+                                work_fingerprint(video, result.chunks_total),
+                            )
+                    except QuotaExhaustedError as exc:
+                        LOGGER.error("Stopped at item %s: %s", video.item_id, exc)
+                        stopped_by = exc
+                        break
+                    except Exception as exc:
+                        console.print(f"  [red]✗[/] Item {video.item_id} failed: {exc}")
+                        LOGGER.exception("Unexpected error on item %s", video.item_id)
+                        results.append(VideoResult(
+                            video=video, status="failed", reason=type(exc).__name__
+                        ))
+                    progress.update(task, advance=1)
+        finally:
+            # On Ctrl-C too: the videos already marked done are skipped by the
+            # next run, so what was heard in them would never be reported.
+            write_language_report(args.output_dir, results)
 
-        write_language_report(args.output_dir, results)
-        print_summary(results, args.output_dir, quota_stopped=quota_stopped)
-        if quota_stopped:
+        print_summary(results, args.output_dir, stopped_by=stopped_by)
+        if stopped_by is not None:
             return 1
         return 0 if all(result.status == "transcribed" for result in results) else 1
 

@@ -604,3 +604,25 @@ def test_a_looped_paragraph_is_collapsed_too():
     assert [w["text"] for w in kept] == [*paragraph, transcribe.LOOP_MARKER]
     assert loops[0]["repeats"] == 5
     assert loops[0]["words_per_second"] is None
+
+
+@pytest.mark.parametrize("diarize", [True, False])
+def test_only_a_loop_that_was_cut_is_called_collapsed(tmp_path, diarize):
+    """Without speaker labels the body is the model's own text, loop included,
+    and its header said "Loops collapsed: 1"."""
+    phrase = "sai ya zo".split()
+    annotations = [word_annotation(token, "spk:0", f"{n * 0.02:.2f}s", f"{n * 0.02 + 0.02:.2f}s")
+                   for n, token in enumerate(phrase * 20)]
+    worker = build(diarize=diarize)
+    answer = interaction_with(annotations, " ".join(phrase * 20))
+    with patch.object(worker, "_segment_paths", return_value=([Path("a")], 60.0)), \
+            patch.object(worker, "_create_interaction", return_value=answer), \
+            patch.object(transcribe, "cleanup_temp_segments"):
+        text, payload = worker.transcribe_audio(Path("a.mp3"))
+    worker.save_transcribe_output(text, payload, Path("a.mp3"), str(tmp_path))
+    written = (tmp_path / "a_transcription.txt").read_text(encoding="utf-8")
+
+    assert (text.count("sai ya zo") == 1) is diarize
+    assert ("Loops collapsed: 1" in written) is diarize
+    assert ("Loops left in text: 1" in written) is not diarize
+    assert ("collapsed_loops" in payload) is diarize

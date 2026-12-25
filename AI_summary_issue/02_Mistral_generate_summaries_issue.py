@@ -64,6 +64,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from common.pdf_utils import get_pdf_page_count  # noqa: E402
 from common.llm_provider import DEFAULT_TEXT_MODEL_KEY, ModelOption, get_model_option  # noqa: E402
+from common.llm_registry import check_served_model  # noqa: E402
 from common.rate_limiter import RateLimiter, QuotaExhaustedError, is_mistral_quota_exhausted  # noqa: E402
 from common.retry import retry_with_backoff  # noqa: E402
 from common.mistral_ocr import MISTRAL_OCR_MODEL  # noqa: E402
@@ -215,6 +216,7 @@ def generate_page_extraction_mistral(client: Mistral, signed_url: str, page_num:
 
         if not response:
             raise RuntimeError("Invalid OCR response structure")
+        check_served_model(MISTRAL_OCR, getattr(response, "model", None))
 
         annotation = getattr(response, "document_annotation", None)
         if not annotation:
@@ -282,6 +284,7 @@ def _run_uploaded_magazine(
     extraction_prompt: str,
     model_step2: ModelOption,
     rate_limiter: RateLimiter,
+    force: bool = False,
 ) -> Path:
     """Run both extraction stages after the PDF upload is ready."""
     with console.status("[cyan]Reading PDF structure...", spinner="dots"):
@@ -312,6 +315,7 @@ def _run_uploaded_magazine(
         step1_model_label=MISTRAL_OCR_MODEL,
         step2_model_label=model_step2.model,
         schema_note="Pydantic schema",
+        force=force,
     )
     logging.info(f"Pipeline complete for magazine {magazine_id}")
     logging.info(f"Final index: {final_file}")
@@ -319,7 +323,7 @@ def _run_uploaded_magazine(
 
 
 def process_magazine(model_step2: ModelOption, pdf_path: Path, output_dir: Path, magazine_id: str = None,
-                     rate_limiter: Optional[RateLimiter] = None):
+                     rate_limiter: Optional[RateLimiter] = None, force: bool = False):
     """
     Complete pipeline to process a magazine PDF using Mistral's Document AI.
 
@@ -328,6 +332,7 @@ def process_magazine(model_step2: ModelOption, pdf_path: Path, output_dir: Path,
         output_dir: Output directory
         magazine_id: Magazine identifier (optional)
         rate_limiter: Shared RateLimiter (None = no throttling)
+        force: Discard pages cached by another run
     """
     magazine_id = magazine_id or pdf_path.stem
     rate_limiter = rate_limiter or RateLimiter(requests_per_minute=None)
@@ -352,6 +357,7 @@ def process_magazine(model_step2: ModelOption, pdf_path: Path, output_dir: Path,
             extraction_prompt,
             model_step2,
             rate_limiter,
+            force,
         )
     except QuotaExhaustedError:
         raise  # let main() stop the whole batch
@@ -378,6 +384,10 @@ def main() -> int:
             help="Requests per minute limit (e.g. 5 for free tier). "
                  "Omit for no throttling (paid tiers).",
         )
+        parser.add_argument(
+            "--force", action="store_true",
+            help="Redo magazines that are already done, and discard pages cached by another run.",
+        )
         args = parser.parse_args()
 
         intro_panel = Panel(
@@ -400,11 +410,14 @@ def main() -> int:
         return run_magazine_batch(
             lambda pdf_path, output_dir, magazine_id: process_magazine(
                 model_step2, pdf_path, output_dir, magazine_id,
-                rate_limiter=rate_limiter,
+                rate_limiter=rate_limiter, force=args.force,
             ),
             script_dir=Path(__file__).resolve().parent,
             intro_panel=intro_panel,
             api_key_env=("MISTRAL_API_KEY", "OPENROUTER_API_KEY"),
+            step1_model=MISTRAL_OCR_MODEL,
+            step2_model=model_step2,
+            force=args.force,
         )
 
     except KeyboardInterrupt:

@@ -28,6 +28,7 @@ from common.ffmpeg_utils import (
     convert_video_to_audio, cleanup_files,
     has_unsafe_path_chars,
 )
+from common.console_utils import stop_panel
 from common.rate_limiter import RateLimiter, QuotaExhaustedError
 
 from rich import box
@@ -288,11 +289,9 @@ class TranscriberBase:
                     else:
                         failed += 1
 
-                except QuotaExhaustedError:
+                except QuotaExhaustedError as exc:
                     failed += len(items) - index
-                    console.print("\n[red bold]API quota exhausted — stopping all processing.[/]")
-                    console.print("[red]Partial results (if any) have been saved.[/]")
-                    console.print("[red]Wait for your quota to reset or upgrade your plan.[/]")
+                    console.print(stop_panel(exc))
                     break
 
                 except Exception as e:

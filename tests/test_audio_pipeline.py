@@ -706,3 +706,23 @@ def test_an_interrupted_split_is_rebuilt_not_reused(tmp_path):
 
     segments.cleanup_temp_segments(source, parts)
     assert not (root / "talk").exists()
+
+
+def test_a_recording_with_a_missing_segment_is_not_reported_as_done(tmp_path, monkeypatch):
+    """The transcript is saved for a retry, and the batch used to exit 0 on it."""
+    worker = bare_transcriber()
+    worker.generator_label = "Google gemini-3.8-flash"
+    segments = [tmp_path / f"s{n}.mp3" for n in (1, 2)]
+    monkeypatch.setattr(transcription_module, "split_audio_file", lambda *a: segments)
+    monkeypatch.setattr(transcription_module, "cleanup_temp_segments", lambda *a: None)
+    recording = tmp_path / "sermon.mp3"
+    recording.write_bytes(b"audio")
+
+    def transcribe(answers):
+        monkeypatch.setattr(worker, "transcribe_audio", lambda *a: answers.pop(0))
+        return worker.transcribe_new_file(
+            recording, is_video=False, split_segments=True, output_folder=str(tmp_path))
+
+    assert transcribe(["début", None]) is False
+    assert "TRANSCRIPTION FAILED" in (tmp_path / "sermon_transcription.txt").read_text(encoding="utf-8")
+    assert transcribe(["début", "fin"]) is True

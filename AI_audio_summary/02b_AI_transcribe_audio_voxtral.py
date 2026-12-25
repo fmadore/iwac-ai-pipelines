@@ -23,6 +23,7 @@ from mistralai.client import Mistral
 # Add repo root to path for shared imports
 import sys as _sys
 _sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from common.llm_registry import check_served_model
 from common.rate_limiter import QuotaExhaustedError, is_mistral_quota_exhausted
 from common.ffmpeg_utils import probe_duration_seconds
 from common.log_redaction import configure_logging
@@ -147,6 +148,7 @@ class VoxtralTranscriber(TranscriberBase):
                 if response is None or not hasattr(response, "text"):
                     console.print(f"[yellow]⚠[/] No transcription returned for [cyan]{audio_path.name}[/]")
                     return None
+                check_served_model(self.model, getattr(response, "model", None))
 
                 # Format with speaker labels when diarization is active
                 if self.diarize and hasattr(response, "segments") and response.segments:
@@ -156,6 +158,8 @@ class VoxtralTranscriber(TranscriberBase):
 
                 return text, response
 
+            except QuotaExhaustedError:
+                raise
             except Exception as e:
                 if is_mistral_quota_exhausted(e):
                     raise QuotaExhaustedError(str(e)) from e

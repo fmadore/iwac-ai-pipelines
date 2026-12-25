@@ -55,6 +55,8 @@ def test_magazine_batch_requires_every_provider_key(monkeypatch, tmp_path):
         script_dir=tmp_path,
         intro_panel=Panel("test"),
         api_key_env=("GEMINI_API_KEY", "OPENROUTER_API_KEY"),
+        step1_model="gemini-3.8-flash",
+        step2_model=get_model_option("deepseek-v4-flash-0731"),
     )
 
     assert exit_code == 1
@@ -182,3 +184,92 @@ def test_issue_without_articles_gets_a_note(tmp_path):
     entries = {e["item_id"]: e["table_of_contents"] for e in toc_updater.load_from_extractions(tmp_path)}
     assert entries[101] == toc_updater.NO_ARTICLES_TOC
     assert entries[102] == "p. 3 : Le Hajj\nRécit."
+
+
+# --- A second run of the same command -----------------------------------------
+
+READER = "gemini-3.8-flash"
+CONSOLIDATOR = get_model_option("deepseek-v4-flash-0731")
+
+
+def _run_batch(root, *, reader=READER, broken_page=None, **kwargs):
+    """Drive the batch on every PDF under *root*; returns (exit code, pages read)."""
+    pages_read = []
+
+    def read_page(name, page):
+        pages_read.append((name, page))
+        if (name, page) == broken_page:
+            raise RuntimeError("500")
+        return magazine_extraction.PageExtraction(page_number=page, has_articles=False)
+
+    def process(pdf_path, output_dir, magazine_id):
+        magazine_extraction.run_extraction_pipeline(
+            extract_page=lambda page: read_page(pdf_path.name, page),
+            consolidate=lambda system, extracted: magazine_extraction.MagazineIndex(articles=[]),
+            total_pages=2, output_dir=output_dir, magazine_id=magazine_id,
+            step1_model_label=reader, step2_model_label=CONSOLIDATOR.model, schema_note="test",
+            source_path=pdf_path, model_key=CONSOLIDATOR.key, **kwargs)
+
+    code = magazine_extraction.run_magazine_batch(
+        process, script_dir=root, intro_panel=Panel("test"), api_key_env="A_KEY",
+        step1_model=reader, step2_model=CONSOLIDATOR, **kwargs)
+    return code, pages_read
+
+
+def _magazines(root, *names):
+    from pypdf import PdfWriter
+
+    (root / "PDF").mkdir()
+    for name in names:
+        writer = PdfWriter()
+        for _ in range(2):
+            writer.add_blank_page(width=100, height=100)
+        writer.add_metadata({"/Title": name})
+        with (root / "PDF" / name).open("wb") as handle:
+            writer.write(handle)
+
+
+def _index_is_valid(root, magazine):
+    from common.artifacts import read_artifact
+    from common.checkpoint import CheckpointMismatch
+
+    try:
+        read_artifact(root / "Magazine_Extractions" / magazine / f"{magazine}_final_index.json")
+    except CheckpointMismatch:
+        return False
+    return True
+
+
+def test_a_finished_magazine_is_not_read_twice(tmp_path, monkeypatch):
+    """After a quota stop, the same command paid again for every finished PDF."""
+    monkeypatch.setenv("A_KEY", "k")
+    _magazines(tmp_path, "1.pdf", "2.pdf")
+
+    code, pages = _run_batch(tmp_path, broken_page=("2.pdf", 2))
+    assert code == 1 and pages == [("1.pdf", 1), ("1.pdf", 2), ("2.pdf", 1), ("2.pdf", 2)]
+    # The unfinished one resumes at the page that failed.
+    assert _run_batch(tmp_path) == (0, [("2.pdf", 2)])
+    assert _run_batch(tmp_path) == (0, [])
+    # Another model is another index; --force asks for one regardless.
+    assert len(_run_batch(tmp_path, reader="gemini-4-carbon")[1]) == 4
+    assert len(_run_batch(tmp_path, reader="gemini-4-carbon", force=True)[1]) == 4
+
+
+def test_a_refused_run_leaves_the_finished_index_alone(tmp_path, monkeypatch):
+    """The index was revoked before the page cache was checked, so a run that
+    then stopped had already made it impossible to upload."""
+    monkeypatch.setenv("A_KEY", "k")
+    _magazines(tmp_path, "1.pdf")
+    _run_batch(tmp_path)
+    assert _index_is_valid(tmp_path, "1")
+
+    # Pages cached by a third model, whose run was interrupted.
+    from common.checkpoint import JsonCheckpoint
+
+    cache = magazine_extraction.step1_cache_dir(tmp_path / "Magazine_Extractions" / "1")
+    JsonCheckpoint.open(cache / "context.json", {"extraction_model": "a third model"})
+    code, pages = _run_batch(tmp_path, reader="gemini-4-carbon")
+    assert (code, pages) == (1, [])
+    assert _index_is_valid(tmp_path, "1")
+
+    assert _run_batch(tmp_path, reader="gemini-4-carbon", force=True)[0] == 0

@@ -20,6 +20,7 @@ from google.genai import errors as genai_errors
 # Add repo root to path for shared imports
 import sys as _sys
 _sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from common.console_utils import stop_panel
 from common.gemini_utils import (
     INLINE_REQUEST_LIMIT_BYTES,
     TRUNCATION_MARKER,
@@ -454,7 +455,9 @@ class AudioTranscriber(TranscriberBase):
         exhausted its retries.
 
         Returns:
-            ``True`` when a transcription file was saved.
+            ``True`` when a transcription was saved with every segment in it.
+            One with failed segments is saved too, for a later run to retry,
+            but the batch must not report it as done.
         """
         # Convert video to audio if needed
         if is_video:
@@ -466,11 +469,11 @@ class AudioTranscriber(TranscriberBase):
             audio_file = original_file
 
         used_segment_minutes = None
+        all_segments_successful = True
         if split_segments:
             # Split into segments (or return original if no splitting applied)
             segment_paths = split_audio_file(audio_file, SCRIPT_DIR / "temp_segments", segment_minutes)
             combined_transcription_parts = []
-            all_segments_successful = True
 
             total_segments = len(segment_paths)
             for idx, segment_path in enumerate(segment_paths, start=1):
@@ -509,7 +512,7 @@ class AudioTranscriber(TranscriberBase):
         output_file = self.save_transcription(
             transcription, original_file, output_folder, segment_minutes=used_segment_minutes
         )
-        return output_file is not None
+        return output_file is not None and all_segments_successful
 
     # ---- Orchestration -----------------------------------------------------------
 
@@ -684,10 +687,9 @@ class AudioTranscriber(TranscriberBase):
                     )
                     successful_retries += successful
                     failed_retries += failed
-                except QuotaExhaustedError:
+                except QuotaExhaustedError as exc:
                     failed_retries += 1
-                    console.print("\n[red bold]API quota exhausted — stopping all processing.[/]")
-                    console.print("[red]Partial results have been saved.[/]")
+                    console.print(stop_panel(exc))
                     break
                 console.print()
 
