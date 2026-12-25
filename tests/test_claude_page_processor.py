@@ -89,8 +89,9 @@ def test_page_is_sent_as_a_pdf_document_before_the_prompt():
     assert kwargs["output_config"] == {"effort": "low"}
 
 
-def test_max_tokens_salvages_partial_text():
-    processor, _ = make_processor(make_response("partial", "max_tokens"))
+@pytest.mark.parametrize("stop_reason", ["max_tokens", "model_context_window_exceeded"])
+def test_a_cut_off_page_is_kept_and_marked(stop_reason):
+    processor, _ = make_processor(make_response("partial", stop_reason))
     assert processor.process_page(b"%PDF", 1) == "partial" + TRUNCATION_MARKER
 
 
