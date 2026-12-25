@@ -232,11 +232,11 @@ def test_every_model_02_offers_is_citable_or_an_acknowledged_alias():
             assert model in AI_MODEL_ITEMS, f"{model} has no Omeka authority item"
 
 
-def test_voxtral_still_has_no_authority_item():
-    """Why --model is optional rather than required.
+def test_only_the_previous_voxtral_generation_has_no_authority_item():
+    """Why --no-model-annotation is still needed for one of ``02b``'s models.
 
-    The day one is created, ``02b``'s output becomes annotatable and this test
-    is the thing that says so.
+    The day it gets an item, its transcripts become annotatable too and this
+    test is the thing that says so.
     """
     from common.iwac_config import AI_MODEL_ITEMS
 
@@ -517,12 +517,14 @@ def test_an_unannotated_write_still_writes_the_transcript():
     assert "@annotation" not in written
 
 
-def bare_voxtral():
+def bare_voxtral(model=voxtral_module.DEFAULT_MODEL):
     """A Voxtral transcriber with no API key resolved and no network client."""
-    return voxtral_module.VoxtralTranscriber.__new__(voxtral_module.VoxtralTranscriber)
+    transcriber = voxtral_module.VoxtralTranscriber.__new__(voxtral_module.VoxtralTranscriber)
+    transcriber.model = model
+    return transcriber
 
 
-def warnings_for(duration):
+def warnings_for(duration, model=voxtral_module.DEFAULT_MODEL):
     """Run the length check against a stubbed ffprobe and return what it printed.
 
     Patching the name on the module is also the assertion that the helper is
@@ -531,22 +533,26 @@ def warnings_for(duration):
     """
     with patch.object(voxtral_module, "probe_duration_seconds", return_value=duration), \
             patch.object(voxtral_module, "console") as console:
-        bare_voxtral()._warn_if_too_long(Path("interview.mp3"))
+        bare_voxtral(model)._warn_if_too_long(Path("interview.mp3"))
     return [call.args[0] for call in console.print.call_args_list]
 
 
-def test_file_over_the_three_hour_cap_is_flagged():
-    warnings = warnings_for(4 * 3600.0)
-    assert len(warnings) == 1
-    assert "4.0 h" in warnings[0]
+def test_a_two_hour_file_is_flagged_only_where_that_length_is_not_documented():
+    """Three hours is documented for the 2602 model alone, and it is no longer the default."""
+    (warning,) = warnings_for(2 * 3600.0)
+    assert "2.0 h" in warning
+    assert voxtral_module.DEFAULT_MODEL in warning
+    assert len(warnings_for(2 * 3600.0, "voxtral-mini-transcribe-3-0")) == 1
+    assert warnings_for(2 * 3600.0, "voxtral-mini-2602") == []
 
 
-def test_file_within_the_cap_is_not_flagged():
-    assert warnings_for(2 * 3600.0) == []
+def test_a_file_within_the_documented_length_is_not_flagged():
+    for model in voxtral_module.ALLOWED_MODELS:
+        assert warnings_for(50 * 60.0, model) == []
 
 
 def test_unknown_duration_is_not_flagged():
-    """Without ffprobe the length is unknown. Voxtral's cap is a soft warning,
+    """Without ffprobe the length is unknown. The length check is a soft warning,
     not a gate, so an unmeasurable file is sent rather than pre-emptively
     scolded — the ``duration and`` short-circuit is what keeps ``None`` quiet.
     """

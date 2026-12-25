@@ -95,8 +95,8 @@ IWAC_SUMMARY_MODEL_PROPERTY_ID = 313  # iwac:summaryModel ("AI Model - Summary")
 #: ``AI_youtube_transcription/03`` became the first step to write it; before
 #: that a transcription's model was recorded nowhere but the file header on
 #: disk. ``AI_audio_summary/03`` writes it too since 2026-08-27 — but only for
-#: the models that have an authority item, which is neither Voxtral nor either
-#: of the rolling Gemini aliases that step 02 offers.
+#: the models that have an authority item: not ``voxtral-mini-2602``, nor a
+#: rolling Gemini alias.
 IWAC_TRANSCRIPTION_MODEL_PROPERTY_ID = 315
 #: iwac:nerModel ("AI Model - NER"). Declared with the vocabulary but written by
 #: nothing until 2026-09-02, when ``AI_NER/03`` and ``AI_reference_indexing/05``

@@ -418,7 +418,8 @@ def main() -> int:
     parser.add_argument(
         "--no-model-annotation", action="store_true",
         help="Upload the text with no iwac:transcriptionModel annotation. The "
-             "only option for a model with no Omeka authority item — Voxtral today.",
+             "only option for a model with no Omeka authority item, such as "
+             "voxtral-mini-2602.",
     )
     parser.add_argument(
         "--include-incomplete", action="store_true",

@@ -4,8 +4,8 @@ Audio Transcription Script using Mistral Voxtral
 
 Transcribes audio and video files from the Audio folder using one of Voxtral's
 dedicated transcription models (``--model``) with optional speaker diarization.
-Video files are automatically converted to audio before transcription.
-Voxtral supports up to 3 hours of audio per request.
+Video files are automatically converted to audio before transcription. Each
+recording is sent whole, in one request.
 """
 
 import argparse
@@ -38,14 +38,14 @@ from segments import transcription_path
 # Load environment variables from .env file
 load_dotenv()
 
-#: Voxtral Small Transcribe 3 is Mistral's most accurate (preview, October
-#: 2026), Mini 3 the cheaper one for large batches; ``voxtral-mini-2602`` is
-#: the previous generation, kept for comparison. All three diarize with the
-#: same request and response (verified live 2026-11-14).
 #: HTTP deadline for one Voxtral request. A request carries up to three hours of
 #: audio, so the deadline is long; it only has to be finite.
 REQUEST_TIMEOUT_SECONDS = 1800.0
 
+#: Voxtral Small Transcribe 3 is Mistral's most accurate (preview, October
+#: 2026), Mini 3 the cheaper one for large batches; ``voxtral-mini-2602`` is
+#: the previous generation, kept for comparison. All three diarize with the
+#: same request and response (verified live 2026-11-14).
 ALLOWED_MODELS = (
     "voxtral-small-transcribe-3-0",
     "voxtral-mini-transcribe-3-0",
@@ -53,8 +53,14 @@ ALLOWED_MODELS = (
 )
 DEFAULT_MODEL = ALLOWED_MODELS[0]
 
-# Voxtral caps a single transcription request at 3 hours of audio.
-VOXTRAL_MAX_SECONDS = 3 * 3600
+#: The longest recording each model is documented to take in one request: Mini
+#: 2602 in Mistral's transcription guide, Mini 3 in its announcement (read
+#: 2026-12-25). Neither gives one for Small 3, which gets the shorter.
+DOCUMENTED_MAX_HOURS = {
+    "voxtral-small-transcribe-3-0": 1,
+    "voxtral-mini-transcribe-3-0": 1,
+    "voxtral-mini-2602": 3,
+}
 
 # Languages supported by Voxtral (subset relevant to IWAC)
 LANGUAGES = [
@@ -101,13 +107,14 @@ class VoxtralTranscriber(TranscriberBase):
     # ---- Transcription ----------------------------------------------------
 
     def _warn_if_too_long(self, audio_path: Path) -> None:
-        """Warn when a file exceeds Voxtral's 3-hour per-request cap."""
+        """Warn when a recording is longer than Mistral documents for this model."""
         duration = probe_duration_seconds(audio_path)
-        if duration and duration > VOXTRAL_MAX_SECONDS:
+        limit = DOCUMENTED_MAX_HOURS[self.model]
+        if duration and duration > limit * 3600:
             console.print(
-                f"[yellow]⚠[/] '[cyan]{audio_path.name}[/]' is {duration / 3600:.1f} h long — "
-                f"Voxtral supports at most 3 h of audio per request; "
-                f"the transcription may fail or be truncated."
+                f"[yellow]⚠[/] '[cyan]{audio_path.name}[/]' is {duration / 3600:.1f} h long. "
+                f"{self.model} is not documented to take more than {limit} h in one request: "
+                f"check that the transcript reaches the end of the recording."
             )
 
     def transcribe_audio(self, audio_path: Path, max_retries: int = 3) -> Optional[Tuple[str, Any]]:
