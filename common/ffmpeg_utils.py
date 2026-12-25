@@ -64,9 +64,9 @@ AUDIO_EXPORT_FORMAT_MAP: Dict[str, str] = {
     "flac": "flac",
     "ogg": "ogg",
     "webm": "webm",
-    "aac": "aac",
+    "aac": "adts",
 }
-"""Maps file extensions (without dot) to the pydub/ffmpeg export format name."""
+"""Maps file extensions (without dot) to the ffmpeg muxer pydub exports with."""
 
 
 # ---------------------------------------------------------------------------
@@ -264,7 +264,7 @@ def probe_duration_seconds(file_path: Path, timeout: int = 60) -> Optional[float
                 "-of", "default=noprint_wrappers=1:nokey=1",
                 str(file_path),
             ],
-            capture_output=True, text=True, timeout=timeout,
+            capture_output=True, encoding="utf-8", errors="replace", timeout=timeout,
         )
         if result.returncode != 0:
             return None
@@ -325,7 +325,10 @@ def convert_video_to_audio(
         ]
 
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        # ffmpeg writes UTF-8 (a title with accents); the Windows default is not.
+        result = subprocess.run(
+            cmd, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout,
+        )
         if result.returncode != 0:
             LOGGER.error("ffmpeg conversion failed: %s", result.stderr)
             return None

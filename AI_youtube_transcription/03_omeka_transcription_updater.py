@@ -14,9 +14,10 @@ both deliberate:
 * **Provenance is recorded.** Each value carries an ``iwac:transcriptionModel``
   annotation naming the model that produced it (property 315, "AI Model -
   Transcription"; this pipeline was the first to write it, and
-  ``AI_audio_summary/03`` does too since 2026-08-27). This is why step 02 offers
-  only *pinned* model ids: an annotation naming ``gemini-flash-latest`` would
-  assert a version the run cannot confirm.
+  ``AI_audio_summary/03`` does too since 2026-08-27). The model is read from the
+  transcripts' own header, and a folder holding two models' transcripts is
+  refused. This is why step 02 offers only *pinned* model ids: an annotation
+  naming ``gemini-flash-latest`` would assert a version the run cannot confirm.
 
 Transcripts are named ``<item_id>.txt``, so no identifier lookup is needed.
 Incomplete transcripts — where a window failed and the header records
@@ -29,15 +30,16 @@ dumped to ``backups/`` first.
 
 Usage:
     python 03_omeka_transcription_updater.py --dry-run
-    python 03_omeka_transcription_updater.py --model gemini-3.5-flash-lite
-    python 03_omeka_transcription_updater.py --model gemini-3.5-flash-lite --yes
+    python 03_omeka_transcription_updater.py
+    python 03_omeka_transcription_updater.py --transcriptions-dir Transcriptions_flash --yes
 """
 
 import argparse
 import logging
 import sys
+from collections import Counter
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import List, Tuple
 
 from rich.console import Console
 
@@ -50,12 +52,16 @@ from common.iwac_config import (
     AI_MODEL_ITEMS,
     IWAC_TRANSCRIPTION_MODEL_PROPERTY_ID,
     model_annotation_value,
-    select_model_key,
 )
 from common.outcomes import batch_exit_code
 from common.log_redaction import configure_logging
 from common.omeka_client import OmekaClient
-from common.omeka_text_updater import PropertyTarget, TextUpdate, run_text_updates
+from common.omeka_text_updater import (
+    PropertyTarget,
+    TextUpdate,
+    model_key_from_generators,
+    run_text_updates,
+)
 from common.write_guard import WriteGuard, add_write_guard_args
 
 from youtube_source import HEADER_GENERATOR, looping_reason, read_transcript
@@ -67,10 +73,6 @@ TRANSCRIPTIONS_DIR = SCRIPT_DIR / "Transcriptions"
 
 CONTENT_TERM = "bibo:content"
 TRANSCRIPTION_MODEL_TERM = "iwac:transcriptionModel"
-
-#: Step 02's default, offered as this step's default answer so the two agree
-#: unless step 02 was run with --model.
-DEFAULT_MODEL_KEY = "gemini-3.5-flash-lite"
 
 
 def collect_updates(
@@ -118,35 +120,6 @@ def collect_updates(
     return updates, held_back
 
 
-def report_generators(updates: List[TextUpdate], model_key: str) -> None:
-    """Warn when the transcripts were not all made by the annotated model.
-
-    The annotation is one value for the whole batch, so a directory holding two
-    models' output would attribute both to whichever was chosen — silently.
-    """
-    seen: Dict[str, int] = {}
-    for update in updates:
-        generator = update.metadata.get("generator") or "unrecorded"
-        seen[generator] = seen.get(generator, 0) + 1
-    if len(seen) > 1:
-        console.print("[yellow]⚠[/] Transcripts in this folder came from more than one model:")
-        for generator, count in sorted(seen.items(), key=lambda pair: -pair[1]):
-            console.print(f"    [dim]{count:>4} × {generator}[/]")
-        console.print(
-            "[yellow]  → One iwac:transcriptionModel annotation is written for the whole "
-            "batch, so run them separately or the provenance will be wrong.[/]"
-        )
-        return
-
-    generator = next(iter(seen), "")
-    expected = AI_MODEL_ITEMS[model_key]["display_title"]
-    if generator and generator != "unrecorded" and model_key not in generator:
-        console.print(
-            f"[yellow]⚠[/] Transcripts record [cyan]{generator}[/] but the annotation "
-            f"will name [cyan]{expected}[/]."
-        )
-
-
 def main() -> int:
     configure_logging()
     parser = argparse.ArgumentParser(
@@ -155,7 +128,8 @@ def main() -> int:
     )
     parser.add_argument(
         "--model", choices=list(AI_MODEL_ITEMS),
-        help="AI model that produced the transcriptions. Prompts when omitted.",
+        help="AI model that produced the transcriptions. Read from the transcripts' "
+             "header when omitted.",
     )
     parser.add_argument(
         "--transcriptions-dir", type=Path, default=TRANSCRIPTIONS_DIR,
@@ -213,10 +187,17 @@ def main() -> int:
         console.print(f"[yellow]No transcripts to upload from {args.transcriptions_dir}[/]")
         return 0
 
-    model_key = args.model or select_model_key(default=DEFAULT_MODEL_KEY)
+    model_key = model_key_from_generators(
+        console,
+        Counter(update.metadata["generator"] or "unrecorded" for update in updates),
+        requested=args.model,
+        assume_yes=args.yes,
+        mixed_advice="Move each model's transcripts into their own folder and pass it "
+                     "with --transcriptions-dir.",
+        unnamed_advice="Pass --model <key> to say which model made them.",
+    )
     if model_key is None:
         return 1
-    report_generators(updates, model_key)
 
     model = AI_MODEL_ITEMS[model_key]
     target = PropertyTarget(

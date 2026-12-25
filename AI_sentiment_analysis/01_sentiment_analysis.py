@@ -111,7 +111,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.omeka_client import OmekaClient
 from common.llm_provider import build_llm_client, get_model_option, LLMConfig, BaseLLMClient
 from common.console_utils import standard_progress, stop_panel
-from common.iwac_config import resolve_property_ids
+from common.iwac_config import ARTICLE_RESOURCE_CLASS_ID, resolve_property_ids
 from common.checkpoint import sha256_text
 from common.log_redaction import configure_logging
 from common.omeka_text_updater import BackupSink, open_backup
@@ -157,9 +157,6 @@ CACHE_FILE_NAME = "sentiment_v2.jsonl"
 
 #: Items per API page when listing. Omeka caps this at 100.
 PER_PAGE = 100
-
-#: Resource-class id for newspaper articles, the usual target.
-ARTICLE_CLASS_ID = 36
 
 #: Seconds one item costs a single worker, for the up-front estimate only.
 #: Divided by ``--concurrency`` to get wall clock.
@@ -815,8 +812,9 @@ def build_argument_parser() -> argparse.ArgumentParser:
         "--resource-class-id",
         type=int,
         nargs="?",
-        const=ARTICLE_CLASS_ID,
-        help=f"Annotate a whole resource class (default {ARTICLE_CLASS_ID}, newspaper articles)",
+        const=ARTICLE_RESOURCE_CLASS_ID,
+        help=f"Annotate a whole resource class (default {ARTICLE_RESOURCE_CLASS_ID}, "
+             "newspaper articles)",
     )
     source.add_argument(
         "--item-ids", type=str, default=None,

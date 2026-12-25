@@ -160,6 +160,25 @@ def test_a_torn_final_line_is_skipped(tmp_path):
     assert UploadLedger.load(path, BASE_URL).already_written(update, FR)
 
 
+def test_writing_one_language_keeps_what_is_known_about_the_other(tmp_path):
+    """Reloaded, the ledger must still recognise the French text as its own.
+
+    A later run that wrote only the English summary replaced the whole entry,
+    so the French one was then held back as text this pipeline did not write.
+    """
+    path = tmp_path / "ledger.jsonl"
+    UploadLedger.load(path, BASE_URL).record(summary(7, "Résumé."), FR)
+    english_only = TextUpdate(label="7.txt", item_id=7, text="A second English summary.")
+    UploadLedger.load(path, BASE_URL).record(english_only, EN)
+
+    ledger = UploadLedger.load(path, BASE_URL)
+
+    assert ledger.already_written(TextUpdate("7.txt", 7, "Résumé."), FR)
+    assert ledger.already_written(english_only, EN)
+    archive = item(7, fr="Résumé.", en="A second English summary.")
+    assert ledger.held_back_reason(summary(7, "Résumé régénéré."), FR, archive) is None
+
+
 # --- AI_summary/03 end to end -------------------------------------------------
 
 def _load(name, relative):

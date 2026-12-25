@@ -41,11 +41,6 @@ OUTPUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "TXT")
 # Performance configuration
 MAX_WORKERS = 5  # Maximum number of concurrent threads for processing items
 
-#: bibo:Article on the IWAC instance. Articles span 58 item sets and 39 belong to
-#: none, so selecting them by item set both misses items and is unusable by hand —
-#: --resource-class is how you address the whole class.
-ARTICLE_RESOURCE_CLASS_ID = 36
-
 #: The property the summaries land on; --missing-summaries selects the items with
 #: no value on it. Resolved to an ID at runtime, never hardcoded.
 SUMMARY_TERM = "bibo:shortDescription"
@@ -59,6 +54,7 @@ DEFAULT_LANGUAGES = ("Français", "Anglais")
 
 # Shared Omeka client
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from common.iwac_config import ARTICLE_RESOURCE_CLASS_ID
 from common.omeka_client import OmekaClient
 from common.console_utils import standard_progress
 from common.log_redaction import configure_logging

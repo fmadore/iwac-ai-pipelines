@@ -61,6 +61,7 @@ from common.omeka_client import OmekaClient
 from common.llm_provider import build_llm_client, get_model_option, LLMConfig, BaseLLMClient
 from common.checkpoint import atomic_write_text, sha256_text
 from common.console_utils import standard_progress, stop_panel
+from common.iwac_config import ARTICLE_RESOURCE_CLASS_ID
 from common.log_redaction import configure_logging
 from common.rate_limiter import QuotaExhaustedError
 
@@ -83,9 +84,6 @@ console = Console()
 # ============================================================================
 # CONFIGURATION
 # ============================================================================
-
-#: Omeka resource class for newspaper articles.
-ARTICLE_CLASS_ID = 36
 
 #: An "is already annotated" probe, so the sample is guaranteed comparable.
 #:
@@ -144,7 +142,7 @@ def _items_page(
 
 def _annotated_filters(probe_property_id: int) -> Dict[str, Any]:
     return {
-        "resource_class_id": ARTICLE_CLASS_ID,
+        "resource_class_id": ARTICLE_RESOURCE_CLASS_ID,
         "property[0][property]": probe_property_id,
         "property[0][type]": "ex",
     }

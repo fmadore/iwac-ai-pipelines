@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from rich.console import Console
 
+from common.omeka_text_updater import annotation_key_for
 from segments import GENERATOR_FIELD, read_header, write_transcription
 
 
@@ -211,7 +212,7 @@ def test_the_annotation_property_is_the_transcription_one():
     ("", None),
 ])
 def test_only_a_pinned_model_with_an_authority_item_can_be_named(generator, expected):
-    assert updater.annotation_key_for(generator) == expected
+    assert annotation_key_for(generator) == expected
 
 
 def test_every_model_02_offers_is_citable_or_an_acknowledged_alias():
@@ -242,7 +243,7 @@ def test_voxtral_still_has_no_authority_item():
     assert voxtral_module.DEFAULT_MODEL in voxtral_module.ALLOWED_MODELS
     assert "voxtral-mini-2602" not in AI_MODEL_ITEMS
     for model in ("voxtral-small-transcribe-3-0", "voxtral-mini-transcribe-3-0"):
-        assert updater.annotation_key_for(f"Mistral {model}") == model
+        assert annotation_key_for(f"Mistral {model}") == model
 
 
 # --- Reading the header back off disk ---------------------------------------
@@ -561,9 +562,9 @@ def test_the_transcribe_header_resolves_to_its_authority_item():
     """
     from common.iwac_config import AI_MODEL_ITEMS
 
-    assert updater.annotation_key_for("Google gemini-transcribe-1") == "gemini-transcribe-1"
+    assert annotation_key_for("Google gemini-transcribe-1") == "gemini-transcribe-1"
     assert AI_MODEL_ITEMS["gemini-transcribe-1"]["item_id"] == 247229
-    assert updater.annotation_key_for("Google gemini-3.5-transcribe") == "gemini-3.5-transcribe"
+    assert annotation_key_for("Google gemini-3.5-transcribe") == "gemini-3.5-transcribe"
     assert AI_MODEL_ITEMS["gemini-3.5-transcribe"]["item_id"] == 113077
 
 

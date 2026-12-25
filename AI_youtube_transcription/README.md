@@ -41,7 +41,7 @@ Omeka S (template 23) → work list → Gemini (URL, no download) → bibo:conte
 python 01_omeka_youtube_fetcher.py                       # item set 108260 by default
 python 02_AI_transcribe_youtube.py                       # prompts for model and prompt
 python 03_omeka_transcription_updater.py --dry-run       # preview the writes
-python 03_omeka_transcription_updater.py --model gemini-3.5-flash-lite
+python 03_omeka_transcription_updater.py
 python 04_omeka_language_updater.py --dry-run            # preview the language fixes
 ```
 
@@ -50,13 +50,14 @@ One item end to end:
 ```bash
 python 01_omeka_youtube_fetcher.py --item-id 108353
 python 02_AI_transcribe_youtube.py --model gemini-3.5-flash-lite --prompt 1
-python 03_omeka_transcription_updater.py --model gemini-3.5-flash-lite --dry-run
+python 03_omeka_transcription_updater.py --dry-run
 ```
 
-The model passed to `03` must be the one that produced the transcripts — it is
-what the `iwac:transcriptionModel` annotation will name. `03` warns when the
-transcript headers disagree with it, and when a folder holds output from two
-models (one annotation is written for the whole batch, so those need separate runs).
+The `iwac:transcriptionModel` annotation names the model recorded in the
+transcripts' own header: `03` offers it as the default, takes it as it is under
+`--yes`, and warns when `--model` says otherwise. One annotation is written for
+the whole batch, so a folder holding two models' transcripts is refused: move each
+model's into its own folder and pass it with `--transcriptions-dir`.
 
 ## Scope: which items are picked up
 
@@ -111,6 +112,10 @@ exactly what the first live run did before `CATALOGUED_LANGUAGE_CODES` was added
 python 02_AI_transcribe_youtube.py --no-detect-language   # let the model work it out
 python 02_AI_transcribe_youtube.py --language French      # assert it instead
 ```
+
+`--language` takes a name or a code (`French`, `Français`, `fr`), and both for a
+language the authority records do not cover: `--language "Fulfulde (ff)"`. A name
+with no known code is refused, because the code is what step 04 looks up.
 
 ## Correcting `dcterms:language` from what was heard (step 04)
 
@@ -196,6 +201,7 @@ the Flash output as a lead rather than a quotation.
 ```bash
 python 02_AI_transcribe_youtube.py --model gemini-3.8-flash \
     --work-list work/retry.json --output-dir Transcriptions_flash
+python 03_omeka_transcription_updater.py --transcriptions-dir Transcriptions_flash
 ```
 
 ## The loop guard

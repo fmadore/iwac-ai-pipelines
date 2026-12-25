@@ -41,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.checkpoint import JsonCheckpoint, fingerprint  # noqa: E402
 from common.console_utils import count_table, standard_progress  # noqa: E402
 from common.iwac_config import (  # noqa: E402
+    AUTHORITY_ITEM_SET_ID,
     AUTHORITY_RECORD_TYPE_ITEM_ID,
     IWAC_NER_MODEL_PROPERTY_ID,
     item_api_url,
@@ -92,7 +93,7 @@ def approved(path: Path) -> List[Dict[str, str]]:
 def name_index(client: OmekaClient) -> Dict[str, List[int]]:
     """Every folded title and alternative in the authority sets and set 12826."""
     index: Dict[str, List[int]] = {}
-    set_ids = sorted({k.item_set_id for k in KINDS.values()} | {UNSORTED_SET_ID, 267})
+    set_ids = sorted({k.item_set_id for k in KINDS.values()} | {UNSORTED_SET_ID, AUTHORITY_ITEM_SET_ID})
     for set_id in set_ids:
         with console.status(f"Reading names in set {set_id}…"):
             for item in client.iter_items(set_id):

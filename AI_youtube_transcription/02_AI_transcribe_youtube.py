@@ -92,6 +92,7 @@ from youtube_source import (
     language_matches,
     language_prompt_suffix,
     looping_reason,
+    named_language,
     parse_detected_languages,
     plan_chunks,
     plan_language_samples,
@@ -223,7 +224,8 @@ class YouTubeTranscriber:
         self.overlap_seconds = overlap_seconds
         self.fps = fps
         self.detect_language = detect_language
-        self.forced_language = forced_language
+        self.forced_language = forced_language  # as typed: the checkpoint is keyed on it
+        self.asserted = [named_language(forced_language)] if forced_language else []
         self.max_retries = max_retries
 
     # ---- Request building ---------------------------------------------------
@@ -451,10 +453,8 @@ class YouTubeTranscriber:
         )
 
         try:
-            if self.forced_language:
-                result.languages = [DetectedLanguage(
-                    name_en=self.forced_language, bcp47=self.forced_language, share="dominant"
-                )]
+            if self.asserted:
+                result.languages = list(self.asserted)
             elif self.detect_language:
                 result.languages = self._detect_with_retries(video)
                 if result.languages:
@@ -595,7 +595,9 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--language", default="",
-        help="Force the spoken language instead of detecting it (e.g. 'French').",
+        help="Assert the spoken language instead of detecting it: a name or a code "
+             "('French', 'fr'), or both for a language with no authority record "
+             "('Fulfulde (ff)').",
     )
     parser.add_argument(
         "--rpm", type=int, default=None,

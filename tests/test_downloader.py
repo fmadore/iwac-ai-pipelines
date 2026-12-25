@@ -66,6 +66,17 @@ def test_truncated_download_removes_part_and_returns_none(tmp_path):
     assert not (tmp_path / "123.pdf.part").exists()
 
 
+def test_a_compressed_response_is_not_measured_against_its_compressed_size(tmp_path):
+    """requests hands over the decompressed bytes; Content-Length counts the others."""
+    target = tmp_path / "notes.txt"
+    resp = make_response([b"a" * 500], headers={"Content-Length": "23", "Content-Encoding": "gzip"})
+
+    with patch.object(downloader.requests, "get", return_value=resp):
+        assert stream_download("http://x/notes.txt", target) == target
+
+    assert target.stat().st_size == 500
+
+
 def test_http_error_leaves_no_files(tmp_path):
     target = tmp_path / "123.pdf"
     resp = make_response([], status=404)

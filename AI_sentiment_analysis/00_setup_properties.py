@@ -55,7 +55,7 @@ from rich.table import Table
 from rich import box
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from common.iwac_config import list_vocabulary_properties
+from common.iwac_config import IWAC_VOCABULARY_ID, list_vocabulary_properties
 from common.omeka_client import OmekaClient
 from common.llm_provider import get_model_option
 from common.log_redaction import configure_logging
@@ -70,8 +70,6 @@ from sentiment_core import (  # noqa: E402
 
 console = Console()
 
-#: The IWAC ontology in this instance.
-VOCABULARY_ID = 10
 VOCABULARY_PREFIX = "iwac"
 
 #: Canonical vocabulary source, kept in its own repository beside this one.
@@ -357,7 +355,7 @@ def fetch_existing(client: OmekaClient) -> Dict[str, int]:
     Paged: the installed list only grows (an update never removes a property),
     and a truncated one would hide properties from the deletion pre-flight.
     """
-    return list_vocabulary_properties(client, VOCABULARY_ID)
+    return list_vocabulary_properties(client, IWAC_VOCABULARY_ID)
 
 
 def ttl_terms(ttl_path: Path) -> set:
@@ -515,7 +513,7 @@ def main() -> int:
     missing = [d for d in definitions if d.term not in existing]
     present = [d for d in definitions if d.term in existing]
 
-    table = Table(title=f"IWAC vocabulary {VOCABULARY_ID}", box=box.ROUNDED)
+    table = Table(title=f"IWAC vocabulary {IWAC_VOCABULARY_ID}", box=box.ROUNDED)
     table.add_column("State", style="dim")
     table.add_column("Count", justify="right")
     table.add_row("Already in the vocabulary", str(len(existing)))

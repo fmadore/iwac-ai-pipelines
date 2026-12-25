@@ -56,6 +56,7 @@ from common.llm_provider import (
     get_model_option,
 )
 from common.console_utils import standard_progress
+from common.iwac_config import ARTICLE_RESOURCE_CLASS_ID
 from common.log_redaction import configure_logging
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "AI_sentiment_analysis"))
@@ -69,9 +70,6 @@ from sentiment_core import (  # noqa: E402
 )
 
 console = Console()
-
-#: Newspaper articles — the population the sentiment panel annotates.
-ARTICLE_CLASS_ID = 36
 
 DEFAULT_MODEL = "qwen3.8-27b-selfhosted"
 DEFAULT_ARTICLES = 2
@@ -90,7 +88,7 @@ def fetch_articles(
     if item_ids:
         items = [client.get_item(item_id) for item_id in item_ids]
     else:
-        items = client.list_page(1, 50, resource_class_id=ARTICLE_CLASS_ID)
+        items = client.list_page(1, 50, resource_class_id=ARTICLE_RESOURCE_CLASS_ID)
 
     usable = [
         item for item in items

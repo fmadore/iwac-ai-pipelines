@@ -140,6 +140,16 @@ def test_declined_confirmation_and_missing_input_both_fail_without_writing(tmp_p
     client.update_item.assert_not_called()
 
 
+def test_no_answer_about_the_model_writes_nothing(tmp_path, reconciled, client, monkeypatch):
+    """No checkpoint names the model and nobody is there to ask, --yes or not."""
+    def closed(*_):
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", closed)
+    assert _run(tmp_path, "--yes") == 1
+    client.update_item.assert_not_called()
+
+
 def test_a_failed_patch_makes_the_run_exit_non_zero(tmp_path, reconciled, client):
     client.update_item.return_value = False
     assert _run(tmp_path, "--yes", "--model", MODEL_KEY) == 1

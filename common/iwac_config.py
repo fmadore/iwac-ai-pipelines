@@ -392,8 +392,9 @@ def item_page_url(base_url: str, item_id: int, site_slug: str = IWAC_SITE_SLUG, 
 def select_model_key(default: Optional[str] = None) -> Optional[str]:
     """Prompt for the AI model that produced the content being written.
 
-    Returns the chosen ``AI_MODEL_ITEMS`` key, or ``None`` if the input was
-    invalid. Plain print/input keeps this module dependency-free, matching
+    Returns the chosen ``AI_MODEL_ITEMS`` key, or ``None`` when the input was
+    invalid or there was none (a closed stdin, Ctrl-C). Plain print/input keeps
+    this module dependency-free, matching
     ``llm_provider.prompt_for_model_choice``.
     """
     keys = list(AI_MODEL_ITEMS)
@@ -404,7 +405,11 @@ def select_model_key(default: Optional[str] = None) -> Optional[str]:
         model = AI_MODEL_ITEMS[key]
         print(f"  {number}) {model['display_title']} (item {model['item_id']})")
 
-    choice = input(f"Enter choice [{default_index}]: ").strip() or str(default_index)
+    try:
+        choice = input(f"Enter choice [{default_index}]: ").strip() or str(default_index)
+    except (EOFError, KeyboardInterrupt):
+        print("\nNo answer — nothing written. Pass --model to run unattended.")
+        return None
     if choice.isdigit() and 1 <= int(choice) <= len(keys):
         return keys[int(choice) - 1]
     print("Invalid choice.")
