@@ -24,9 +24,10 @@ arrive, keyed by a fingerprint of the article's text and entries, so an
 interrupted run resumes and a changed reconciliation re-checks only what
 changed.
 
-``--limit N`` checks a seeded random sample of N articles (a pilot); the
-checked CSV then holds only those articles, so a pilot can never be written
-to Omeka in place of the full run by mistake.
+``--limit N`` checks a seeded random sample of N articles (a pilot) and writes
+it to ``*_reconciled_checked_sample.csv``, so a pilot can neither replace the
+full check nor be written to Omeka in its place. The decisions are shared: the
+full run does not pay for the sample again.
 
 Usage:
     python AI_NER/02b_context_check.py --input output/x_reconciled.csv --limit 100
@@ -279,13 +280,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ids = sorted({i for _, entries in work for e in entries for i in e.candidates})
     cards = {i: record_card(item) for i, item in client.get_items_by_ids(ids).items()}
 
-    out_csv = input_path.with_name(f"{input_path.stem}_checked.csv")
-    journal_path = out_csv.with_suffix(".decisions.jsonl")
+    checked_csv = input_path.with_name(f"{input_path.stem}_checked.csv")
+    sample = "_sample" if args.limit else ""
+    out_csv = checked_csv.with_name(f"{checked_csv.stem}{sample}.csv")
+    journal_path = checked_csv.with_suffix(".decisions.jsonl")
     run = model_context(option, config)
     # --recheck-dropped adopts the new prompt for the run while keeping the
     # decisions that dropped nothing: a prompt change that only narrows when a
     # link may be dropped cannot change a "keep".
-    JsonCheckpoint.open(out_csv.with_suffix(".checkpoint.json"),
+    JsonCheckpoint.open(checked_csv.with_suffix(".checkpoint.json"),
                         {"pipeline": "ner-context-check-v1", **run, "prompt_sha256": sha256_text(prompt)},
                         reset=args.force or args.recheck_dropped)
     if args.force and journal_path.exists():
@@ -344,7 +347,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         except QuotaExhaustedError as exc:  # stop, but still write what was checked
             stopped = exc
 
-    decisions_path = base.with_name(f"{base.name}_context_decisions.csv")
+    decisions_path = base.with_name(f"{base.name}_context_decisions{sample}.csv")
     tally: Dict[str, int] = {}
     with out_csv.open("w", encoding="utf-8", newline="") as out, \
             decisions_path.open("w", encoding="utf-8", newline="") as log:

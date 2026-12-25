@@ -27,6 +27,7 @@ csv.field_size_limit(10 * 1024 * 1024)
 from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 from functools import lru_cache
+from pathlib import Path
 from typing import Collection, Dict, List, Optional, Tuple
 
 from rich.console import Console
@@ -326,6 +327,11 @@ def _prepared(text: str) -> Tuple[str, str, Tuple[str, ...]]:
     return lower, norm, tokens
 
 
+def _length_bound(a: str, b: str) -> float:
+    """The highest ``SequenceMatcher.ratio()`` two strings of these lengths can reach."""
+    return 2 * min(len(a), len(b)) / (len(a) + len(b)) if a and b else 0.0
+
+
 def _ratio_at_least(a: str, b: str, floor: float) -> float:
     """``SequenceMatcher.ratio()`` unless its cheap upper bound rules it out."""
     matcher = SequenceMatcher(None, a, b)
@@ -349,12 +355,14 @@ def _shared_token_count(a: Tuple[str, ...], b: Tuple[str, ...]) -> int:
     for token in sorted(a_set - shared):
         if len(token) < 4:
             continue
-        best = max(
-            (other for other in b_left if len(other) >= 4),
-            key=lambda other: SequenceMatcher(None, token, other).ratio(),
-            default=None,
-        )
-        if best is not None and SequenceMatcher(None, token, best).ratio() >= TOKEN_VARIANT_SIMILARITY:
+        best, best_score = None, 0.0
+        for other in b_left:
+            if len(other) < 4 or _length_bound(token, other) < TOKEN_VARIANT_SIMILARITY:
+                continue
+            score = _ratio_at_least(token, other, TOKEN_VARIANT_SIMILARITY)
+            if score > best_score:
+                best, best_score = other, score
+        if best_score >= TOKEN_VARIANT_SIMILARITY:
             b_left.discard(best)
             count += 1
     return count
@@ -372,6 +380,17 @@ def calculate_similarity(s1: str, s2: str) -> float:
         return STRONG_MATCH_THRESHOLD
 
     s1_token_set, s2_token_set = set(s1_tokens), set(s2_tokens)
+    # A reversed name ("Bamba Amadou" / "Amadou Bamba") is a strong match
+    # whatever the character similarity, so no ratio gate applies to it.
+    reversed_name = bool(s1_tokens and s2_tokens and s1_token_set == s2_token_set
+                         and tuple(reversed(s1_tokens)) == s2_tokens)
+    short = len(s1_lower) <= 4 or len(s2_lower) <= 4
+    floor = 0.0 if reversed_name else (0.95 if short else 0.85)
+    # Lengths alone rule out nearly every pair of a run's millions, before any
+    # token is compared.
+    if _length_bound(s1_lower, s2_lower) < floor and _length_bound(s1_norm, s2_norm) < floor:
+        return 0.0
+
     # Token overlap counts a spelling variant as a shared word: with exact
     # tokens only, two different single words share nothing, so every one-word
     # variant ("Mohamed"/"Mohamad") scored 0.0 before the characters were read.
@@ -383,13 +402,6 @@ def calculate_similarity(s1: str, s2: str) -> float:
     if token_overlap_ratio < MIN_TOKEN_OVERLAP:
         return 0.0
 
-    # A reversed name ("Bamba Amadou" / "Amadou Bamba") is a strong match
-    # whatever the character similarity, so it is decided before the ratio
-    # gate below, which would otherwise discard it.
-    reversed_name = bool(s1_tokens and s2_tokens and s1_token_set == s2_token_set
-                         and tuple(reversed(s1_tokens)) == s2_tokens)
-    short = len(s1_lower) <= 4 or len(s2_lower) <= 4
-    floor = 0.0 if reversed_name else (0.95 if short else 0.85)
     char_similarity = _ratio_at_least(s1_lower, s2_lower, floor)
     norm_similarity = _ratio_at_least(s1_norm, s2_norm, floor) if (s1_norm and s2_norm) else 0.0
     max_char_sim = max(char_similarity, norm_similarity)
@@ -533,6 +545,7 @@ def create_potential_reconciliation_csv(
             console.print(f"[green]✓[/] Potential reconciliation candidates written to: {os.path.basename(output_csv_path)}")
             console.print(f"  Found {len(potential_matches)} potential matches")
         else:
+            Path(output_csv_path).unlink(missing_ok=True)  # an earlier run's candidates
             console.print(f"[dim]No potential matches found above similarity threshold {min_similarity}[/]")
 
     except Exception as e:
@@ -681,7 +694,9 @@ def _read_csv_rows(path: str) -> Tuple[List[str], List[Dict[str, str]]]:
 
 
 def _write_unreconciled(path: str, counts: Counter) -> None:
+    """Write the terms left over, or remove the file: its presence means there are some."""
     if not counts:
+        Path(path).unlink(missing_ok=True)
         return
     with open(path, 'w', newline='', encoding='utf-8') as handle:
         writer = csv.writer(handle)
@@ -785,8 +800,9 @@ def reconcile_column_values(
 
 
 def write_ambiguous_terms_to_file(ambiguous_dict: Dict[str, List[str]], output_path: str):
-    """Write ambiguous terms and their associated item IDs to a CSV file."""
+    """Write ambiguous terms and their associated item IDs, or remove an earlier run's file."""
     if not ambiguous_dict:
+        Path(output_path).unlink(missing_ok=True)
         return
     try:
         with open(output_path, 'w', newline='', encoding='utf-8') as f:

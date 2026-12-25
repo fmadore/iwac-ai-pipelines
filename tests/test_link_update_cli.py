@@ -72,6 +72,27 @@ def test_newest_main_csv_is_found_and_diagnostics_are_not(tmp_path):
     assert find_latest_reconciled_csv(tmp_path / "absent") is None
 
 
+@pytest.mark.parametrize("suffix", ["_checked", "_checked_sample"])
+def test_a_file_checked_against_its_articles_must_be_named(tmp_path, reconciled, client, suffix):
+    """Taking the unchecked file would write the very links 02b rejected."""
+    checked = reconciled.with_name(f"{reconciled.stem}{suffix}.csv")
+    _write_csv(checked, ["o:id", "Subject AI Reconciled ID", "Spatial AI Reconciled ID"], [
+        {"o:id": "1", "Subject AI Reconciled ID": "", "Spatial AI Reconciled ID": "7"},
+    ])
+    out = io.StringIO()
+    status = run_link_update(
+        _args(tmp_path, "--yes", "--model", MODEL_KEY), output_dir=tmp_path, banner="b", backup_label="test",
+        console=Console(file=out, width=400),
+    )
+    assert status == 1
+    client.update_item.assert_not_called()
+    assert str(checked) in out.getvalue() and str(reconciled) in out.getvalue()
+
+    assert _run(tmp_path, "--yes", "--model", MODEL_KEY, "--input", str(checked)) == 0
+    (_, payload), _ = client.update_item.call_args
+    assert not payload["dcterms:subject"]
+
+
 def test_a_csv_that_names_no_items_is_refused(tmp_path):
     headerless = tmp_path / "empty.csv"
     headerless.write_text("", encoding="utf-8")

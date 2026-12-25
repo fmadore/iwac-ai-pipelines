@@ -1,9 +1,11 @@
 """AI_NER/02b: the context check may only choose among the ids it was offered."""
 
+import csv
 import importlib.util
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 from common.reconciliation import build_authority_dict
 from common.reconciliation_cli import AuthorityDicts
@@ -97,8 +99,9 @@ def test_checked_file_keeps_the_provenance_of_the_ner_run(tmp_path):
     source.write_text("o:id\n", encoding="utf-8")
     (tmp_path / (source.name + ".checkpoint.json")).write_text(json.dumps(
         {"version": 1, "context": {"model_key": "claude-haiku-5-5"}, "entries": {}}), encoding="utf-8")
-    checked = tmp_path / "country_x_processed_claude_haiku_5_5_reconciled_checked.csv"
-    assert provenance_model_key(checked) == "claude-haiku-5-5"
+    for suffix in ("_checked", "_checked_sample"):
+        checked = tmp_path / f"country_x_processed_claude_haiku_5_5_reconciled{suffix}.csv"
+        assert provenance_model_key(checked) == "claude-haiku-5-5"
 
 
 def test_a_re_described_candidate_changes_the_request_that_keys_reuse():
@@ -108,3 +111,37 @@ def test_a_re_described_candidate_changes_the_request_that_keys_reuse():
     before = check.user_prompt(row, "Burkina Faso", [entry], {14061: {"title": "Yirgou", "description": "village"}})
     after = check.user_prompt(row, "Burkina Faso", [entry], {14061: {"title": "Yirgou", "description": "commune"}})
     assert before != after
+
+
+def test_a_pilot_has_its_own_file_and_its_decisions_are_reused(tmp_path, monkeypatch):
+    reconciled = tmp_path / "run_reconciled.csv"
+    reconciled.write_text(
+        "o:id,Title,bibo:content,Spatial AI,Subject AI,Spatial AI Reconciled ID,Subject AI Reconciled ID\n"
+        "1,A,texte,Yirgou,,14061,\n2,B,texte,Yirgou,,14061,\n", encoding="utf-8")
+    asked = []
+
+    class FakeLLM:
+        usage = SimpleNamespace(requests=0)
+
+        def generate_structured(self, prompt, request, schema):
+            asked.append(json.loads(request)["article"]["id"])
+            return check.ArticleDecisions(decisions=[check.EntryDecision(n=1, choice=None, reason="byline")])
+
+    monkeypatch.setattr(check.OmekaClient, "from_env",
+                        staticmethod(lambda: SimpleNamespace(get_items_by_ids=lambda ids: {})))
+    monkeypatch.setattr(check, "build_dictionaries", lambda *a, **k: _dicts())
+    monkeypatch.setattr(check, "build_llm_client", lambda *a, **k: FakeLLM())
+
+    def ids(name):
+        with (tmp_path / name).open(encoding="utf-8", newline="") as handle:
+            return [row["o:id"] for row in csv.DictReader(handle)]
+
+    args = ["--input", str(reconciled), "--model", "claude-haiku-5-5"]
+    assert check.main([*args, "--limit", "1"]) == 0
+    sample = ids("run_reconciled_checked_sample.csv")
+    assert len(sample) == 1 and not (tmp_path / "run_reconciled_checked.csv").exists()
+
+    assert check.main(args) == 0
+    assert ids("run_reconciled_checked.csv") == ids("run_context_decisions.csv") == ["1", "2"]
+    assert ids("run_reconciled_checked_sample.csv") == sample
+    assert sorted(asked) == ["1", "2"]

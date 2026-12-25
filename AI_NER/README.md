@@ -41,12 +41,18 @@ python 03_Omeka_update.py --dry-run
 
 # Update Omeka S database (asks before the first write)
 python 03_Omeka_update.py
+
+# After 02b, name the checked file in both commands
+python 03_Omeka_update.py --input output/x_reconciled_checked.csv --dry-run
+python 03_Omeka_update.py --input output/x_reconciled_checked.csv
 ```
 
 Step 3 writes to the live archive. It reports what would change under
 `--dry-run`, dumps every pre-write payload to `output/_pre_write_ner_links_*.json`,
 and asks for confirmation before the first PATCH. `--yes` skips the prompt for
-unattended runs; `--input` applies a specific CSV instead of the newest one.
+unattended runs; `--input` applies a specific CSV instead of the newest one. Once
+`02b` has checked the newest CSV, step 3 asks for `--input`: the unchecked file
+still holds the links the check rejected.
 
 Every link step 3 adds carries an `iwac:nerModel` value annotation naming the
 model that extracted the entity, so AI-assigned subjects and places can be told
@@ -147,8 +153,9 @@ refused. The rules it follows are `context_check_prompt.md`.
 It writes `*_reconciled_checked.csv` (same columns; pass it to `03` with
 `--input`, and its provenance still traces to the NER checkpoint) and
 `*_context_decisions.csv`, one row per entry with the model's reason. With
-`--limit` the checked CSV holds only the sample, so a pilot cannot be written
-in place of the full run. Decisions are journalled, so a re-run resumes.
+`--limit` both names end in `_sample`, so a pilot neither replaces the full
+check nor is written in its place. Decisions are journalled, so a re-run
+resumes, and the full run does not pay for the sample again.
 
 The 100-article pilot of 2026-10-21 (Burkinabè run, Haiku 5.5): of 950
 matches 930 kept and 20 dropped — "Foi" the word read as the Front de la Oumma

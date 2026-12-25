@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import glob
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -65,6 +66,11 @@ def find_latest_reconciled_csv(output_dir: Path) -> Optional[Path]:
         and "_unreconciled" not in path.name
     ]
     return max(candidates, key=lambda path: path.stat().st_mtime, default=None)
+
+
+def checked_versions(reconciled_csv: Path) -> List[Path]:
+    """What ``AI_NER/02b`` made of *reconciled_csv*: the full check, a sample, or both."""
+    return sorted(reconciled_csv.parent.glob(f"{glob.escape(reconciled_csv.stem)}_checked*.csv"))
 
 
 def read_reconciled_rows(csv_path: Path | str) -> List[Dict[str, str]]:
@@ -302,6 +308,15 @@ def run_link_update(
     input_path = args.input or find_latest_reconciled_csv(output_dir)
     if input_path is None:
         console.print(f"[red]✗[/] No '*_reconciled.csv' found in {output_dir}")
+        return 1
+    checked = [] if args.input else checked_versions(input_path)
+    if checked:
+        # They differ by the links 02b rejected. Taking the first wrote those
+        # to Omeka; taking the second may write a sample or an interrupted run.
+        console.print(f"[red]✗[/] {input_path.name} also exists checked against its articles. "
+                      "Say which one to write:")
+        for path in (*checked, input_path):
+            console.print(f"  --input {path}", soft_wrap=True)
         return 1
     if not Path(input_path).is_file():
         console.print(f"[red]✗[/] Input file not found: {input_path}")
