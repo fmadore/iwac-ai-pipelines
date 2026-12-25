@@ -767,19 +767,21 @@ def resolve_reasoning_effort(option: ModelOption, requested: Optional[str]) -> O
     * **Mistral** accepts only the declared set — ``none``/``high`` on Small 4,
       where ``low`` and ``medium`` are hard 400s (verified 2026-07-29). A
       mid-or-higher request rounds up to ``high`` so the model still reasons;
-      anything lower becomes ``none``. A model declaring no ladder is sent none.
+      anything lower becomes the lowest declared level, ``none`` where the
+      model has it. A model declaring no ladder is sent none.
     * **OpenRouter and self-hosted** endpoints fall back to the model's own
       default: with ``require_parameters`` on, forwarding an undeclared effort
       can leave the request with no eligible backend.
-    * **Anthropic** has no ``minimal`` or ``none``; either becomes the lowest
-      declared level (the ladder is listed weakest first), so a request for as
-      little as possible still gets as little as the model offers. Any other
-      undeclared value falls back to the model's default.
-    * **OpenAI and Gemini** are returned unchanged. OpenAI takes the effort as
-      asked; Gemini never receives one (its depth is ``thinking_level``).
+    * **Anthropic, and OpenAI models that declare a ladder**: ``none`` and
+      ``minimal`` become the lowest declared level (the ladder is listed weakest
+      first), so a request for as little as possible still gets as little as the
+      model offers. Any other undeclared value falls back to the model's default.
+    * **Other OpenAI models and Gemini** are returned unchanged. The first take
+      the effort as asked; Gemini never receives one (its depth is
+      ``thinking_level``).
     """
     supported = option.supported_reasoning_efforts
-    if option.provider == PROVIDER_ANTHROPIC:
+    if option.provider == PROVIDER_ANTHROPIC or (option.provider == PROVIDER_OPENAI and supported):
         if requested and requested in supported:
             return requested
         if requested in ("none", "minimal") and supported:
@@ -790,8 +792,9 @@ def resolve_reasoning_effort(option: ModelOption, requested: Optional[str]) -> O
             return None
         if requested in supported:
             return requested
-        substitute = "high" if requested in ("medium", "xhigh", "max") else "none"
-        return substitute if substitute in supported else None
+        if requested in ("medium", "xhigh", "max") and "high" in supported:
+            return "high"
+        return supported[0]
     if option.provider in (PROVIDER_OPENROUTER, PROVIDER_SELFHOSTED):
         if requested and requested in supported:
             return requested

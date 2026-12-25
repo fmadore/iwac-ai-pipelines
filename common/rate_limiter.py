@@ -1,5 +1,5 @@
 """
-Shared rate-limiting and quota-exhaustion utilities for Gemini API pipelines.
+Shared rate-limiting and quota-exhaustion utilities, for every provider.
 
 Usage:
     from common.rate_limiter import RateLimiter, QuotaExhaustedError, is_quota_exhausted
@@ -26,6 +26,15 @@ from typing import Optional
 #: positive evidence of the transient case — and it is the *only* evidence the
 #: message carries, because the prose is identical either way.
 _RETRY_DELAY_RE = re.compile(r"please retry in ([0-9]+(?:\.[0-9]+)?)s", re.IGNORECASE)
+
+#: What a refusal says when it is about money and its HTTP status is not. Both
+#: end every later request the same way until someone tops the account up.
+#: 400: Anthropic, on an empty balance or a spending limit the account set.
+#: 403: OpenRouter, once the credit limit of the key or workspace is used up.
+_MONEY_REFUSALS = {
+    400: ("credit balance", "api usage limits"),
+    403: ("limit exceeded",),
+}
 
 #: Above this, a stated delay is not a throttle to sleep through: a quota that
 #: needs an hour is one the run should stop and report rather than sit on.
@@ -73,10 +82,15 @@ def is_quota_exhausted(error: Exception) -> bool:
 
     Returns ``True`` when either:
 
-    - The HTTP status is **402 Payment Required** — the account is out of
-      money. Never transient, never worth a retry.
-    - OR the status is 429 **and** the message indicates a *quota* limit
+    - The error is already a :class:`QuotaExhaustedError`.
+    - The account is out of money: HTTP status **402 Payment Required**, or a
+      400 or 403 worded as one of :data:`_MONEY_REFUSALS`. Never transient,
+      never worth a retry.
+    - The status is 429 **and** the message indicates a *quota* limit
       (daily, billing) rather than a transient per-minute rate limit.
+
+    OpenAI says which of the two a 429 is in ``error.code``, and that decides:
+    its throttle message can end with a link to the account's *billing* page.
 
     Quota-exhaustion signatures (from Gemini error logs):
     - message contains "exceeded your current quota"
@@ -97,14 +111,22 @@ def is_quota_exhausted(error: Exception) -> bool:
     for hours, producing 823 identical failures and no work. A 402 must stop
     the run on the first occurrence.
     """
+    if isinstance(error, QuotaExhaustedError):
+        return True
     # Providers disagree on where the status lives: google-genai uses ``code``,
     # the OpenAI SDK (and therefore OpenRouter) uses ``status_code``.
     code = getattr(error, "code", None)
     status = getattr(error, "status_code", None)
-    if 402 in (code, status):
+    message = str(getattr(error, "message", "") or str(error)).lower()
+    if 402 in (code, status) or code == "insufficient_quota":
         return True
+    for refusal, wordings in _MONEY_REFUSALS.items():
+        if refusal in (code, status) and any(wording in message for wording in wordings):
+            return True
     if code != 429 and status != 429:
         return False
+    if code == "rate_limit_exceeded":
+        return "per day" in message
 
     # A stated short delay settles it before the prose gets a vote. Google
     # words a per-minute throttle exactly like an exhausted quota — "You
@@ -116,8 +138,6 @@ def is_quota_exhausted(error: Exception) -> bool:
     delay = retry_delay_seconds(error)
     if delay is not None and delay <= TRANSIENT_RETRY_DELAY_CEILING_SECONDS:
         return False
-
-    message = str(getattr(error, "message", "") or str(error)).lower()
 
     quota_indicators = [
         "exceeded your current quota",
@@ -135,10 +155,14 @@ def is_mistral_quota_exhausted(error: Exception) -> bool:
 
     Mistral exceptions carry ``status_code`` rather than ``code``, and their
     transient rate-limit messages contain generic wording like
-    "rate limit exceeded" — so only unambiguous quota/billing indicators
-    are treated as exhaustion.
+    "rate limit exceeded" — so on a 429 only unambiguous quota/billing
+    indicators are treated as exhaustion. A 402 always is.
     """
+    if isinstance(error, QuotaExhaustedError):
+        return True
     status_code = getattr(error, "status_code", None) or getattr(error, "code", None)
+    if status_code == 402:
+        return True
     if status_code != 429:
         return False
 

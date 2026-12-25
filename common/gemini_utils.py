@@ -85,6 +85,24 @@ def use_vertex_ai() -> bool:
     return os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "").strip().lower() in ("1", "true", "yes")
 
 
+def gemini_backend(api_key: Optional[str], *, vertexai: bool) -> dict:
+    """``genai.Client`` arguments for one Google service, with the other ruled out.
+
+    ``vertexai=False`` belongs beside the key. Left out, the SDK reads
+    ``GOOGLE_GENAI_USE_VERTEXAI`` by itself, so the setting made for OCR sent
+    every other pipeline's Developer API key to Vertex AI, which refuses it.
+    """
+    if not vertexai:
+        return {"api_key": api_key, "vertexai": False}
+    project = os.getenv("GOOGLE_CLOUD_PROJECT", "").strip()
+    if not project:
+        raise ValueError(
+            "GOOGLE_GENAI_USE_VERTEXAI is set, but GOOGLE_CLOUD_PROJECT is missing"
+        )
+    location = os.getenv("GOOGLE_CLOUD_LOCATION", "global").strip() or "global"
+    return {"vertexai": True, "project": project, "location": location}
+
+
 def build_gemini_client(
     api_key: Optional[str] = None,
     *,
@@ -111,24 +129,7 @@ def build_gemini_client(
         raise ValueError("timeout_seconds must be positive")
     http_options = types.HttpOptions(timeout=max(1, int(timeout_seconds * 1000)))
     use_vertex = vertexai if vertexai is not None else (api_key is None and use_vertex_ai())
-    if use_vertex:
-        project = os.getenv("GOOGLE_CLOUD_PROJECT", "").strip()
-        if not project:
-            raise ValueError(
-                "GOOGLE_GENAI_USE_VERTEXAI is set, but GOOGLE_CLOUD_PROJECT is missing"
-            )
-        location = os.getenv("GOOGLE_CLOUD_LOCATION", "global").strip() or "global"
-        client = genai.Client(
-            vertexai=True,
-            project=project,
-            location=location,
-            http_options=http_options,
-        )
-    else:
-        client = genai.Client(
-            api_key=api_key,
-            http_options=http_options,
-        )
+    client = genai.Client(**gemini_backend(api_key, vertexai=use_vertex), http_options=http_options)
     generate = client.models.generate_content
 
     def checked_generate_content(*, model, **kwargs):

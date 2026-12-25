@@ -166,51 +166,74 @@ class _Sample(BaseModel):
     optional_field: Optional[int] = Field(default=None)
 
 
-def _openai_client_with_stub(monkeypatch, parsed=None, output=None):
+def _openai_message(text, phase=None):
+    """One assistant message of a Responses API answer."""
+    return MagicMock(type="message", phase=phase,
+                     content=[MagicMock(type="output_text", text=text, refusal=None)])
+
+
+_SAMPLE_JSON = '{"required_field": "ok", "optional_field": null}'
+
+
+def _openai_client_with_stub(monkeypatch, text=_SAMPLE_JSON, key="gpt-6-luna", **response):
     """Build an OpenAIResponsesClient whose SDK client is a stub."""
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setattr("common.llm_provider.OpenAI", MagicMock())
 
-    client = OpenAIResponsesClient(MODEL_REGISTRY["gpt-6-luna"])
+    client = OpenAIResponsesClient(MODEL_REGISTRY[key])
     stub = MagicMock()
-    stub.responses.parse.return_value = MagicMock(output_parsed=parsed, output=output or [])
+    stub.responses.create.return_value = MagicMock(
+        **{"status": "completed", "output": [_openai_message(text)], **response})
     client._client = stub
     return client, stub
 
 
-def test_structured_output_uses_parse_with_pydantic_model(monkeypatch):
-    """The schema must go through responses.parse, not a hand-built json_schema.
+def test_structured_output_sends_the_strict_schema_and_validates_itself(monkeypatch):
+    """The schema must be the one ``responses.parse()`` sends, not a hand-built one.
 
     model_json_schema() emits no additionalProperties:false and drops defaulted
-    fields from `required`, both of which OpenAI's strict mode rejects.
+    fields from `required`, both of which OpenAI's strict mode rejects. The
+    answer must not be left to ``parse()``: it raises on a cut-off one before
+    anything here can see that it was cut.
     """
-    expected = _Sample(required_field="ok")
-    client, stub = _openai_client_with_stub(monkeypatch, parsed=expected)
+    client, stub = _openai_client_with_stub(monkeypatch)
 
     result = client.generate_structured("system", "user", _Sample)
 
-    assert result is expected
-    stub.responses.create.assert_not_called()
-    kwargs = stub.responses.parse.call_args.kwargs
-    assert kwargs["text_format"] is _Sample
+    assert result == _Sample(required_field="ok")
+    stub.responses.parse.assert_not_called()
+    kwargs = stub.responses.create.call_args.kwargs
     assert kwargs["model"] == "gpt-6-luna"
-    # No hand-rolled schema smuggled in via text=
-    assert "format" not in kwargs.get("text", {})
+    sent = kwargs["text"]["format"]
+    assert (sent["type"], sent["name"], sent["strict"]) == ("json_schema", "_Sample", True)
+    assert sent["schema"]["additionalProperties"] is False
+    assert sent["schema"]["required"] == ["required_field", "optional_field"]
+
+
+def test_openai_commentary_is_not_part_of_the_answer(monkeypatch):
+    """``output_text`` joins every message, so a remark about the work ended up
+    in front of the corrected text, or broke the JSON."""
+    client, _ = _openai_client_with_stub(monkeypatch, output=[
+        _openai_message("Let me read the page first.", phase="commentary"),
+        _openai_message(_SAMPLE_JSON, phase="final_answer"),
+    ])
+    assert client.generate("system", "user") == _SAMPLE_JSON
+    assert client.generate_structured("system", "user", _Sample).required_field == "ok"
 
 
 def test_structured_output_does_not_store_by_default(monkeypatch):
     """Full archival documents should not be retained server-side."""
-    client, stub = _openai_client_with_stub(monkeypatch, parsed=_Sample(required_field="ok"))
+    client, stub = _openai_client_with_stub(monkeypatch)
 
     client.generate_structured("system", "user", _Sample)
 
-    assert stub.responses.parse.call_args.kwargs["store"] is False
+    assert stub.responses.create.call_args.kwargs["store"] is False
 
 
 def test_structured_output_surfaces_refusal(monkeypatch):
     """A refusal must not be reported as an empty response."""
-    refusal_item = MagicMock(content=[MagicMock(refusal="cannot comply")])
-    client, _ = _openai_client_with_stub(monkeypatch, parsed=None, output=[refusal_item])
+    refusal_item = MagicMock(type="message", phase=None, content=[MagicMock(type="refusal", refusal="cannot comply")])
+    client, _ = _openai_client_with_stub(monkeypatch, output=[refusal_item])
 
     with pytest.raises(BlockedOutputError, match="cannot comply"):
         client.generate_structured("system", "user", _Sample)
@@ -848,9 +871,53 @@ def test_vendor_temperature_defaults_match_published_guidance():
 
 def _gemini_client(monkeypatch, key="gemini-flash"):
     monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
+    monkeypatch.delenv("GOOGLE_GENAI_USE_VERTEXAI", raising=False)
     monkeypatch.setattr("common.llm_provider.genai", MagicMock())
     return GeminiGenerateContentClient(MODEL_REGISTRY[key])
+
+
+def _text_client(monkeypatch):
+    return GeminiGenerateContentClient(MODEL_REGISTRY["gemini-3.8-flash"])._client
+
+
+def _page_client(monkeypatch):
+    from common.gemini_utils import build_gemini_client
+
+    return build_gemini_client("test-key")
+
+
+@pytest.mark.parametrize("build", [_text_client, _page_client])
+def test_the_vertex_setting_never_sends_an_api_key_to_vertex(monkeypatch, build):
+    """``GOOGLE_GENAI_USE_VERTEXAI`` is set for OCR, in the ``.env`` every pipeline
+    reads. The SDK reads it too, and sent the Developer API key to Vertex AI."""
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "a-project")
+    for name in ("GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_GENAI_USE_ENTERPRISE"):
+        monkeypatch.setenv(name, "1" if build is _page_client else "0")
+    client = build(monkeypatch)
+    assert not client.vertexai
+    assert "generativelanguage" in client._api_client._http_options.base_url
+
+
+def test_the_text_client_follows_the_vertex_setting(monkeypatch):
+    """It looked at the path of a credentials file instead, so a ``gcloud`` login
+    was told that GEMINI_API_KEY is not set."""
+    monkeypatch.setattr("common.llm_provider.genai", MagicMock())
+    for name in ("GEMINI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_LOCATION"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "1")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "a-project")
+    GeminiGenerateContentClient(MODEL_REGISTRY["gemini-3.8-flash"])
+
+    from common import llm_provider
+
+    kwargs = llm_provider.genai.Client.call_args.kwargs
+    assert (kwargs["vertexai"], kwargs["project"], kwargs["location"]) == (True, "a-project", "global")
+    assert "api_key" not in kwargs
+
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "0")
+    with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
+        GeminiGenerateContentClient(MODEL_REGISTRY["gemini-3.8-flash"])
 
 
 def test_gemini_generation_config_omits_temperature(monkeypatch):
@@ -1024,15 +1091,17 @@ def test_mistral_without_reasoning_support_sends_nothing():
     assert client._resolve_reasoning_effort(LLMConfig(reasoning_effort="medium")) is None
 
 
-def test_mistral_reasoning_path_sends_the_strict_schema():
-    """With reasoning on, ``chat.parse()`` cannot read the reply, so the request
-    goes through ``chat.complete()`` — but with the schema ``parse()`` sends,
-    not a bare ``model_json_schema()`` that omits ``additionalProperties``."""
+@pytest.mark.parametrize("effort", ["high", "none"])
+def test_mistral_structured_sends_the_strict_schema(effort):
+    """``chat.parse()`` cannot read a reasoning reply and raises on a cut-off one,
+    so every request goes through ``chat.complete()`` — but with the schema
+    ``parse()`` sends, not a bare ``model_json_schema()`` that omits
+    ``additionalProperties``."""
     from common.llm_provider import MistralClient
 
     client = MistralClient.__new__(MistralClient)
     client.option = MODEL_REGISTRY["mistral-small"]
-    client.config = LLMConfig(reasoning_effort="high")
+    client.config = LLMConfig(reasoning_effort=effort)
     client.usage = MagicMock()
     stub = MagicMock()
     stub.chat.complete.return_value.choices = [
@@ -1046,7 +1115,40 @@ def test_mistral_reasoning_path_sends_the_strict_schema():
     sent = stub.chat.complete.call_args.kwargs["response_format"]
     assert sent["json_schema"]["strict"] is True
     assert sent["json_schema"]["schema"]["additionalProperties"] is False
-    assert stub.chat.complete.call_args.kwargs["reasoning_effort"] == "high"
+    assert stub.chat.complete.call_args.kwargs["reasoning_effort"] == effort
+    stub.chat.parse.assert_not_called()
+
+
+@pytest.mark.parametrize("key, requested, sent", [
+    # Mistral models with no ``none``: it was dropped, so they ran at their default.
+    ("mistral-large-4", "none", "low"), ("mistral-large-4", "minimal", "low"),
+    ("glm-5.3-mistral", "minimal", "low"), ("glm-5.3-mistral", "medium", "high"),
+    ("mistral-small", "minimal", "none"), ("mistral-small", "low", "none"),
+    # OpenAI models with a ladder: sent as asked, which is a 400.
+    ("gpt-6.2-sol", "none", "low"), ("gpt-6.2-astra", "minimal", "low"),
+    ("gpt-6.1-terra", "none", "none"), ("gpt-6.1-terra", "medium", "medium"),
+    # No ladder declared: as asked, or nothing at all.
+    ("gpt-6-luna", "none", "none"), ("ministral-14b", "medium", None),
+])
+def test_as_little_as_possible_means_the_lowest_level_there_is(key, requested, sent):
+    from common.llm_registry import resolve_reasoning_effort
+
+    assert resolve_reasoning_effort(MODEL_REGISTRY[key], requested) == sent
+
+
+def test_openai_receives_the_effort_the_checkpoint_records(monkeypatch):
+    """The record was snapped to the model's ladder, the request was not."""
+    from common.run_context import model_context
+
+    client, stub = _openai_client_with_stub(monkeypatch, key="gpt-6.2-sol")
+    config = LLMConfig(reasoning_effort="none")
+    client.generate("system", "user", config=config)
+    client.generate_structured("system", "user", _Sample, config=config)
+
+    recorded = model_context(client.option, config)["configuration"]["reasoning_effort"]
+    assert recorded == "low"
+    for call in stub.responses.create.call_args_list:
+        assert call.kwargs["reasoning"] == {"effort": recorded}
 
 
 def test_recorded_reasoning_effort_is_the_one_sent():
@@ -1275,6 +1377,39 @@ def test_a_cut_off_answer_raises_instead_of_returning_half(route):
     client = _cut_off_clients()[route]
     with pytest.raises(TruncatedOutputError):
         client.generate("system", "user")
+    # Half a JSON document is not a formatting error to ask again about.
+    with pytest.raises(TruncatedOutputError):
+        client.generate_structured("system", "user", _Sample)
+
+
+def test_openai_answers_only_when_the_response_is_finished(monkeypatch):
+    """Without a reason, half an answer was returned as a whole one, and a
+    failed response as an empty string."""
+    from common.llm_provider import TruncatedOutputError
+    from common.retry import PermanentError
+
+    client, _ = _openai_client_with_stub(
+        monkeypatch, text="La première moitié", status="incomplete", incomplete_details=None)
+    with pytest.raises(TruncatedOutputError):
+        client.generate("system", "user")
+
+    client, _ = _openai_client_with_stub(
+        monkeypatch, output=[], status="failed", error=MagicMock(message="server_error"))
+    with pytest.raises(RuntimeError, match="server_error") as caught:
+        client.generate("system", "user")
+    assert not isinstance(caught.value, PermanentError), "worth another try"
+
+
+@pytest.mark.parametrize("route", ["mistral", "openrouter"])
+def test_a_generation_that_broke_partway_is_an_error(route):
+    from common.retry import PermanentError
+
+    client = _cut_off_clients()[route]
+    send = client._client.chat.complete if route == "mistral" else client._client.chat.completions.create
+    send.return_value.choices[0].finish_reason = "error"
+    with pytest.raises(RuntimeError, match="failed before finishing") as caught:
+        client.generate("system", "user")
+    assert not isinstance(caught.value, PermanentError), "worth another try"
 
 
 def test_a_finished_answer_is_returned():
@@ -1402,13 +1537,13 @@ def test_gemini_text_answer_passes(monkeypatch):
 
 def test_openai_caches_only_the_instructions(monkeypatch):
     """Implicit caching writes every article to the cache at 1.25x the input price."""
-    client, stub = _openai_client_with_stub(monkeypatch, parsed=_Sample(required_field="ok"))
-    stub.responses.create.return_value = MagicMock(output_text="texte", output=[])
+    client, stub = _openai_client_with_stub(monkeypatch)
 
     client.generate("instructions", "article")
     client.generate_structured("instructions", "article", _Sample)
 
-    for call in (stub.responses.create.call_args, stub.responses.parse.call_args):
+    assert stub.responses.create.call_count == 2
+    for call in stub.responses.create.call_args_list:
         kwargs = call.kwargs
         assert kwargs["prompt_cache_options"] == {"mode": "explicit"}
         developer, user = kwargs["input"]
@@ -1422,15 +1557,14 @@ def test_openai_caches_only_the_instructions(monkeypatch):
 
 def test_openai_routes_one_system_prompt_to_one_cache(monkeypatch):
     """Without a key a run's requests scatter and each rebuilds the same cache."""
-    client, stub = _openai_client_with_stub(monkeypatch, parsed=_Sample(required_field="ok"))
-    stub.responses.create.return_value = MagicMock(output_text="texte", output=[])
+    client, stub = _openai_client_with_stub(monkeypatch)
 
     client.generate("instructions", "article one")
     client.generate_structured("instructions", "article two", _Sample)
     client.generate("other instructions", "article one")
 
-    first, third = (c.kwargs["prompt_cache_key"] for c in stub.responses.create.call_args_list)
-    assert first == stub.responses.parse.call_args.kwargs["prompt_cache_key"]
+    first, second, third = (c.kwargs["prompt_cache_key"] for c in stub.responses.create.call_args_list)
+    assert first == second
     assert first == prompt_cache_key("instructions")
     assert first != third
     assert len(first) <= 64  # OpenAI's limit on the field
@@ -1477,24 +1611,21 @@ def test_openrouter_sends_no_cache_key_but_records_cache_writes(monkeypatch):
 
 
 def test_openai_plain_refusal_is_an_error_not_an_empty_answer(monkeypatch):
-    client, stub = _openai_client_with_stub(monkeypatch)
-    refusal_item = MagicMock(content=[MagicMock(refusal="I can't help with that.")])
-    stub.responses.create.return_value = MagicMock(
-        output_text="", output=[refusal_item], status="completed"
-    )
+    refusal_item = MagicMock(type="message", phase=None,
+                             content=[MagicMock(type="refusal", refusal="I can't help with that.")])
+    client, _ = _openai_client_with_stub(monkeypatch, output=[refusal_item])
 
     with pytest.raises(BlockedOutputError, match="can't help"):
         client.generate("system", "user")
 
 
 def test_openai_records_cache_writes(monkeypatch):
-    client, stub = _openai_client_with_stub(monkeypatch)
     usage = MagicMock(
         input_tokens=2_000, output_tokens=100,
         input_tokens_details=MagicMock(cached_tokens=0, cache_write_tokens=1_500),
         output_tokens_details=MagicMock(reasoning_tokens=0),
     )
-    stub.responses.create.return_value = MagicMock(output_text="ok", output=[], usage=usage)
+    client, _ = _openai_client_with_stub(monkeypatch, usage=usage)
 
     client.generate("system", "user")
 
