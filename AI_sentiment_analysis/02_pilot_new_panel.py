@@ -60,8 +60,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.omeka_client import OmekaClient
 from common.llm_provider import build_llm_client, get_model_option, LLMConfig, BaseLLMClient
 from common.checkpoint import atomic_write_text, sha256_text
-from common.console_utils import standard_progress
+from common.console_utils import standard_progress, stop_panel
 from common.log_redaction import configure_logging
+from common.rate_limiter import QuotaExhaustedError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sentiment_core import (  # noqa: E402
@@ -593,16 +594,21 @@ def main() -> int:
             f"repeat(s) already recorded in [dim]{partial_path.name}[/]\n"
         )
 
-    results, errors = annotate_articles(
-        articles,
-        models,
-        system_prompt,
-        prompt_id,
-        args.repeats,
-        partial_path,
-        done,
-        logger,
-    )
+    try:
+        results, errors = annotate_articles(
+            articles,
+            models,
+            system_prompt,
+            prompt_id,
+            args.repeats,
+            partial_path,
+            done,
+            logger,
+        )
+    except QuotaExhaustedError as exc:
+        console.print(stop_panel(exc))
+        console.print(f"[dim]The answers so far are in {partial_path}. Add --output {out_path} to resume them.[/]")
+        return 1
     payload = build_payload(
         timestamp=timestamp,
         articles=articles,

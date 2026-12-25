@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field, model_validator
 from common.iwac_config import AI_MODEL_ITEMS
 from common.llm_provider import BaseLLMClient
 from common.rate_limiter import QuotaExhaustedError, is_quota_exhausted
+from common.retry import PermanentError
 
 # The production runner owns this retry budget. Provider SDK retries are
 # disabled there so the item-level timeout is not multiplied invisibly by a
@@ -101,12 +102,6 @@ SUBJECTIVITE_ITEM_IDS = {
     "Très subjectif": 78047,
 }
 
-#: Reverse map for reading a stored subjectivité link back to its label. Used to
-#: read generation-1 annotations, which is why it returns a label rather than
-#: the integer those runs produced: both generations then land on one scale and
-#: the pilot report can compare them by equality.
-ITEM_ID_TO_SUBJECTIVITE = {v: k for k, v in SUBJECTIVITE_ITEM_IDS.items()}
-
 
 class SentimentAnalysisOutput(BaseModel):
     """Schema for sentiment analysis output - used for structured outputs with AI APIs."""
@@ -168,6 +163,24 @@ class SentimentAnalysisOutput(BaseModel):
                 "subjectivite_score is null but centralité is "
                 f"{self.centralite_islam_musulmans!r}; a null subjectivité is "
                 "only valid when centralité is 'Non abordé'"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _no_reading_of_an_unaddressed_subject(self) -> "SentimentAnalysisOutput":
+        """Reject a subjectivité or a polarité on an article marked ``Non abordé``.
+
+        The prompt's « Cohérence » section rules both out, so one half of such
+        an answer is wrong and only the model can say which. It is asked again,
+        as it is for a missing score.
+        """
+        if self.centralite_islam_musulmans == "Non abordé" and (
+            self.subjectivite_score is not None or self.polarite != "Non applicable"
+        ):
+            raise ValueError(
+                "centralité is 'Non abordé' but subjectivite_score is "
+                f"{self.subjectivite_score!r} and polarité is {self.polarite!r}; "
+                "they must be null and 'Non applicable'"
             )
         return self
 
@@ -486,12 +499,15 @@ def analyze_with_model(
                 system_prompt, user_prompt, SentimentAnalysisOutput
             )
             return {**result.model_dump(), "analysis_error": None}
+        except QuotaExhaustedError:
+            # An empty account or a rerouted model fails every later article the
+            # same way, so it ends the run instead of this article.
+            raise
+        except PermanentError as e:
+            # Refused, or cut off at the output limit: asking again only pays again.
+            last_error = f"{type(e).__name__}: {e}"
+            break
         except Exception as e:
-            # An exhausted balance or daily quota is terminal, not transient.
-            # Retrying it burns the remaining corpus against a wall: a run that
-            # lost its OpenRouter credits at article ~11,500 spent hours
-            # producing 823 identical "Insufficient credits" failures because
-            # nothing here distinguished a 402 from a flaky backend.
             if is_quota_exhausted(e):
                 raise QuotaExhaustedError(
                     f"{model_label}: {type(e).__name__}: {e}"

@@ -17,6 +17,7 @@ Three things here are worth guarding, all of them lessons from generation 1:
 import json
 import logging
 import os
+import sys
 
 import pytest
 
@@ -26,7 +27,6 @@ from common.llm_registry import resolve_reasoning_effort
 from sentiment_cache import CACHE_FORMAT_VERSION, SentimentCache
 from sentiment_core import (
     CENTRALITE_ITEM_IDS,
-    ITEM_ID_TO_SUBJECTIVITE,
     PANEL,
     PILOT_CANDIDATES,
     PANEL_REASONING_EFFECTIVE,
@@ -659,9 +659,6 @@ def test_subjectivite_is_a_label_not_a_number():
     assert set(SUBJECTIVITE_ITEM_IDS) == set(SUBJECTIVITE_LABELS)
     assert SUBJECTIVITE_ORDER["Très objectif"] == 1
     assert SUBJECTIVITE_ORDER["Très subjectif"] == 5
-    # Generation-1 links read back as labels, so both generations compare on
-    # one scale rather than one being ints and the other strings.
-    assert ITEM_ID_TO_SUBJECTIVITE[78043] == "Très objectif"
     for legacy_int in range(1, 6):
         assert SUBJECTIVITE_ITEM_IDS.get(legacy_int) is None
 
@@ -669,8 +666,8 @@ def test_subjectivite_is_a_label_not_a_number():
 def _sentiment_base(centralite="Central"):
     return dict(
         centralite_islam_musulmans=centralite, centralite_justification="x",
-        polarite="Neutre", polarite_justification="x",
-        subjectivite_justification="x",
+        polarite="Non applicable" if centralite == "Non abordé" else "Neutre",
+        polarite_justification="x", subjectivite_justification="x",
     )
 
 
@@ -708,11 +705,24 @@ def test_null_subjectivite_allowed_only_when_islam_is_not_addressed():
                 subjectivite_score=None, **_sentiment_base(centralite)
             )
 
-    # A real label is always fine, including on Non abordé.
-    for centralite in ("Non abordé", "Marginal", "Très central"):
+    for centralite in ("Marginal", "Très central"):
         assert SentimentAnalysisOutput(
             subjectivite_score="Plutôt objectif", **_sentiment_base(centralite)
         )
+
+
+def test_an_unaddressed_article_carries_no_other_reading():
+    """Mistral Small 4 scored 158 of the 412 articles it called ``Non abordé``,
+    and gave 13 of them a polarité. The prompt rules out both, and every other
+    model obeys it."""
+    from pydantic import ValidationError
+    from sentiment_core import SentimentAnalysisOutput
+
+    base = _sentiment_base("Non abordé")
+    with pytest.raises(ValidationError, match="Non abordé"):
+        SentimentAnalysisOutput(subjectivite_score="Plutôt objectif", **base)
+    with pytest.raises(ValidationError, match="Non abordé"):
+        SentimentAnalysisOutput(subjectivite_score=None, **{**base, "polarite": "Neutre"})
 
 
 def test_parse_item_ids_accepts_a_list_or_a_file(tmp_path):
@@ -721,6 +731,10 @@ def test_parse_item_ids_accepts_a_list_or_a_file(tmp_path):
 
     assert parse("2233,2234") == [2233, 2234]
     assert parse(" 2233 , 2234 ") == [2233, 2234]
+
+    listing = tmp_path / "bom.txt"
+    listing.write_text("2233\n2234", encoding="utf-8-sig")  # saved from Excel
+    assert parse(f"@{listing}") == [2233, 2234]
 
     listing = tmp_path / "ids.txt"
     listing.write_text("2233\n2234\n2235\n", encoding="utf-8")
@@ -941,6 +955,52 @@ def test_a_dead_account_stops_the_run_instead_of_being_retried():
     assert len(calls) == 1, f"retried a 402 {len(calls)} times; it is never transient"
 
 
+def test_a_rerouted_model_stops_the_run_and_a_refusal_is_asked_once():
+    """Both were caught as ordinary failures: the first walked the whole corpus,
+    the second paid three times for one refusal."""
+    from common.llm_provider import BlockedOutputError
+    from common.rate_limiter import ServedModelMismatchError
+    from sentiment_core import analyze_with_model
+
+    calls = []
+
+    class Client:
+        def __init__(self, error):
+            self.error = error
+
+        def generate_structured(self, *a, **kw):
+            calls.append(1)
+            raise self.error
+
+    logger = logging.getLogger("test")
+    with pytest.raises(ServedModelMismatchError):
+        analyze_with_model(Client(ServedModelMismatchError("asked for A, served B")),
+                           "texte", "prompt", "Gemma", logger)
+    assert len(calls) == 1
+
+    calls.clear()
+    result = analyze_with_model(Client(BlockedOutputError("OpenRouter", "m", "content_filter")),
+                                "texte", "prompt", "Gemma", logger)
+    assert len(calls) == 1
+    assert "content_filter" in result["analysis_error"]
+
+
+def test_a_stopped_run_names_what_stopped_it(tmp_path, capsys):
+    """A rerouted model was reported as an account to top up."""
+    from types import SimpleNamespace
+
+    from common.rate_limiter import QuotaExhaustedError, ServedModelMismatchError
+
+    for error, title in ((ServedModelMismatchError("asked for A, served B"), "Another model answered"),
+                         (QuotaExhaustedError("402"), "Quota or credit exhausted")):
+        runner = SimpleNamespace(
+            stats=sentiment_run._initial_stats(), args=SimpleNamespace(skip_update=True),
+            skipped_languages={}, stopped_by=error,
+        )
+        assert sentiment_run.report_run(runner, tmp_path / "cache.jsonl") == 2
+        assert title in capsys.readouterr().out
+
+
 def test_a_transient_error_is_still_retried():
     """The guard above must not turn every failure into a full stop."""
     from sentiment_core import analyze_with_model
@@ -1030,6 +1090,42 @@ def test_backfill_never_replaces_a_published_member(property_ids, good_result):
     assert patched[corrected][0]["value_resource_id"] != 1
 
 
+def test_reanalysis_removes_the_score_of_an_article_now_unaddressed(property_ids, good_result):
+    """The old score stayed beside the new "Non abordé": the answer has no value
+    for that property, and only properties with a value were looked at."""
+    mistral, gemma = PANEL["mistral_small_2603"], PANEL["gemma_4_31b_it"]
+    stored = {
+        "o:id": 5, "dcterms:title": [{"@value": "T"}],
+        **sentiment_run.build_property_values(mistral, good_result, property_ids),
+        **sentiment_run.build_property_values(gemma, good_result, property_ids),
+    }
+    unaddressed = {
+        **good_result, "centralite_islam_musulmans": "Non abordé",
+        "polarite": "Non applicable", "subjectivite_score": None,
+    }
+
+    class FakeClient:
+        def get_item(self, item_id):
+            return dict(stored)
+
+        def update_item(self, item_id, data):
+            stored.clear()
+            stored.update(data)
+            return True
+
+    def write(**kwargs):
+        return sentiment_run.update_item_sentiment(
+            FakeClient(), 5, {mistral.key: unaddressed}, property_ids, **kwargs)
+
+    assert write() == "unchanged", "a gap-filling run leaves a published member alone"
+    assert write(overwrite=True) == "updated"
+    assert mistral.term("subjectivite_score") not in stored
+    assert stored[mistral.probe_term][0]["value_resource_id"] == CENTRALITE_ITEM_IDS["Non abordé"]
+    assert gemma.term("subjectivite_score") in stored, "removed another model's score"
+    assert stored["dcterms:title"] == [{"@value": "T"}]
+    assert write(overwrite=True) == "unchanged"
+
+
 def test_a_cached_answer_belongs_to_the_text_it_read(tmp_path, good_result):
     """Revised OCR for the same item must not be served the old answer."""
     path = tmp_path / "c.jsonl"
@@ -1044,14 +1140,32 @@ def test_a_cached_answer_belongs_to_the_text_it_read(tmp_path, good_result):
         assert cache.count_unhashed({"gemma_4_31b_it": {}}) == 1
 
 
-def test_offline_import_keeps_the_article_hash(tmp_path, good_result):
-    import importlib.util
+@pytest.mark.parametrize("key", PANEL)
+def test_an_offline_answer_is_filed_where_01_looks_for_it(tmp_path, good_result, monkeypatch, key):
+    """The offline runner records the depth it asked for; ``01`` files answers
+    under a sentence about it. Compared with each other, every record of a model
+    without a medium level was refused."""
+    from sentiment_core import load_system_prompt, prompt_fingerprint
 
-    spec = importlib.util.spec_from_file_location(
-        "import_offline", Path(__file__).resolve().parent.parent
-        / "AI_sentiment_analysis" / "04_import_offline_run.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    offline = tmp_path / "run.jsonl"
+    prompt = prompt_fingerprint(load_system_prompt())
+    offline.write_text(json.dumps({
+        "item_id": 7, "model": MODEL_REGISTRY[PANEL[key].registry_key].model, "prompt": prompt,
+        "reasoning_effort": panel_reasoning(key)["reasoning_effort"], "result": good_result,
+    }), encoding="utf-8")
+    path = tmp_path / "cache.jsonl"
+    module = _load("import_offline", "04_import_offline_run.py")
+    monkeypatch.setattr(sys, "argv", ["04", "--input", str(offline), "--model", key, "--cache", str(path)])
+    assert module.main() == 0
+
+    cache = SentimentCache(path=path)
+    cache.load()
+    assert cache.has(7, key, model_id=MODEL_REGISTRY[PANEL[key].registry_key].model,
+                     reasoning=PANEL_REASONING_EFFECTIVE[key], prompt=prompt)
+
+
+def test_offline_import_keeps_the_article_hash(tmp_path, good_result):
+    module = _load("import_offline", "04_import_offline_run.py")
 
     assert module.same_text({"source_sha256": "abc"}) == {
         "source_sha256": "abc", "allow_unhashed": False}

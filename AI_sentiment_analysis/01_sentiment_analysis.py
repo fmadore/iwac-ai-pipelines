@@ -110,7 +110,7 @@ from rich import box
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.omeka_client import OmekaClient
 from common.llm_provider import build_llm_client, get_model_option, LLMConfig, BaseLLMClient
-from common.console_utils import standard_progress
+from common.console_utils import standard_progress, stop_panel
 from common.iwac_config import resolve_property_ids
 from common.checkpoint import sha256_text
 from common.log_redaction import configure_logging
@@ -252,7 +252,8 @@ def parse_item_ids(raw: str) -> List[int]:
         path = Path(raw[1:]).expanduser()
         if not path.is_file():
             raise ValueError(f"--item-ids file not found: {path}")
-        tokens = path.read_text(encoding="utf-8").split()
+        # Excel and Notepad put a byte-order mark in front of the first id.
+        tokens = path.read_text(encoding="utf-8-sig").split()
     else:
         tokens = [token for token in raw.replace(",", " ").split() if token]
     if not tokens:
@@ -412,12 +413,17 @@ def update_item_sentiment(
             continue
         if not overwrite and item_data.get(member.probe_term):
             continue
-        for term, values in build_property_values(
-            member, result, property_ids
-        ).items():
+        proposed = build_property_values(member, result, property_ids)
+        for term, values in proposed.items():
             if not same_values(item_data.get(term), values):
                 item_data[term] = values
                 modified = True
+        if overwrite:
+            # The new answer replaces the old one whole. An article now "Non
+            # abordé" has no subjectivité, and the earlier score would stay.
+            for term in member.terms:
+                if term not in proposed and item_data.pop(term, None):
+                    modified = True
 
     if not modified:
         return "unchanged"
@@ -546,7 +552,8 @@ class SentimentRunner:
     item_ids: Optional[List[int]] = None
     stats: Dict[str, int] = dataclass_field(default_factory=_initial_stats)
     skipped_languages: Dict[str, int] = dataclass_field(default_factory=dict)
-    halted: Dict[str, str] = dataclass_field(default_factory=dict)
+    #: The quota, credit or rerouted-model error that ended the run early.
+    stopped_by: Optional[QuotaExhaustedError] = None
     stop: threading.Event = dataclass_field(default_factory=threading.Event)
     _stats_lock: threading.Lock = dataclass_field(default_factory=threading.Lock)
     _thread_local: threading.local = dataclass_field(default_factory=threading.local)
@@ -656,7 +663,7 @@ class SentimentRunner:
                     timeout=self.args.model_timeout,
                 )
             except QuotaExhaustedError as exc:
-                self.halted.setdefault("reason", str(exc))
+                self.stopped_by = self.stopped_by or exc
                 self.stop.set()
                 return
             for key, result in fresh.items():
@@ -719,14 +726,17 @@ class SentimentRunner:
             self.backup = backup
             task = progress.add_task("[cyan]Annotating...", total=progress_total)
             with futures.ThreadPoolExecutor(max_workers=self.args.concurrency) as pool:
-                for future in bounded_completions(
-                    pool,
-                    self.annotate,
-                    self.jobs(),
-                    self.args.concurrency * 2,
-                ):
-                    future.result()
-                    progress.update(task, advance=1)
+                try:
+                    for future in bounded_completions(
+                        pool,
+                        self.annotate,
+                        self.jobs(),
+                        self.args.concurrency * 2,
+                    ):
+                        future.result()
+                        progress.update(task, advance=1)
+                finally:
+                    self.stop.set()  # after Ctrl-C, queued articles are not sent
 
 
 def report_run(runner: SentimentRunner, cache_path: Path) -> int:
@@ -767,17 +777,11 @@ def report_run(runner: SentimentRunner, cache_path: Path) -> int:
     console.print()
     console.print(summary)
 
-    if runner.halted:
+    if runner.stopped_by:
         console.print()
-        console.print(Panel(
-            f"[bold red]Stopped: the provider account is out of quota or "
-            f"credit.[/bold red]\n\n{runner.halted['reason']}\n\n"
-            f"This is not a model failure and retrying will not help — top up "
-            f"the account, then re-run the same command. Everything already "
-            f"answered is in the cache and will not be requested again:\n"
-            f"[dim]{cache_path}[/]",
-            title="Halted", border_style="red",
-        ))
+        console.print(stop_panel(runner.stopped_by))
+        console.print(f"[dim]Answers so far are in the cache and will not be "
+                      f"requested again: {cache_path}[/]")
         return 2
 
     incomplete = stats["model_errors"] + stats["failed"]
