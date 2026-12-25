@@ -17,6 +17,7 @@ Usage:
     python gemini_htr_processor.py --model gemini-4-carbon --language arabic
     python gemini_htr_processor.py --pdf-dir /path/to/pdfs --rpm 5
     python gemini_htr_processor.py --model claude-sonnet-5-5 --language arabic
+    python gemini_htr_processor.py --force    # redo PDFs that are already done
 
 Requirements:
     - Environment variable: GEMINI_API_KEY, or ANTHROPIC_API_KEY for Claude
@@ -40,12 +41,20 @@ console = Console()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.claude_page_processor import ClaudePageProcessor, build_claude_client, claude_request_config
-from common.console_utils import count_table, key_value_table, print_file_table, standard_progress
+from common.console_utils import (
+    count_table,
+    key_value_table,
+    print_file_table,
+    standard_progress,
+    stop_panel,
+)
 from common.gemini_page_processor import GeminiPageProcessor, PagePolicy, process_pdf_batch
 from common.gemini_utils import (
+    TRUNCATION_MARKER,
     build_generation_config,
     build_gemini_client,
     extract_text_from_response,
+    finish_reason_name,
     get_thinking_level,
 )
 from common.llm_provider import DOCUMENT_MODELS, get_model_option, summary_from_option
@@ -142,11 +151,14 @@ def build_recitation_fallback(client, model_name: str, generation_config,
                     config=generation_config,
                 )
                 text = extract_text_from_response(response)
-                if text:
+                reason = finish_reason_name(response.candidates[0].finish_reason if response.candidates else None)
+                if text and reason == "MAX_TOKENS":
+                    console.print(f"  └─ [yellow]⚠[/] Page {page_num} truncated (using {name})")
+                    return text + TRUNCATION_MARKER
+                if text and reason != "RECITATION":
                     console.print(f"  └─ [green]✅[/] Page {page_num} complete (using {name})")
                     return text
 
-                reason = response.candidates[0].finish_reason if response.candidates else "Unknown"
                 console.print(f"  └─ [yellow]⚠[/] Page {page_num}: {name} failed. Finish reason: {reason}")
 
             except genai_errors.APIError as exc:
@@ -186,6 +198,10 @@ Examples:
     parser.add_argument(
         "--rpm", type=int, default=None,
         help="Rate limit: maximum requests per minute (default: no limit)",
+    )
+    parser.add_argument(
+        "--force", action="store_true",
+        help="Read PDFs again even when their text is already complete under the same settings",
     )
     return parser.parse_args()
 
@@ -304,23 +320,20 @@ def main() -> int:
     console.rule("[bold cyan]📄 Processing PDFs[/]")
 
     with standard_progress(console) as progress:
-        batch = process_pdf_batch(processor, pdf_files, output_dir, console=console, progress=progress)
+        batch = process_pdf_batch(
+            processor, pdf_files, output_dir, console=console, progress=progress, force=args.force
+        )
 
-    if batch.quota_exhausted:
-        console.print(Panel(
-            "[red bold]API quota exhausted — stopping all processing.[/]\n"
-            "Partial results (if any) have been saved.\n"
-            "Wait for your quota to reset or upgrade your plan.",
-            title="Quota Exhausted",
-            border_style="red",
-        ))
+    if batch.stop_error is not None:
+        console.print(stop_panel(batch.stop_error))
 
     console.print()
     console.rule("[bold]📈 Final Processing Summary", style="cyan")
-    success_rate = (batch.processed / len(pdf_files) * 100) if pdf_files else 0
+    success_rate = (batch.processed + batch.skipped) / len(pdf_files) * 100
     console.print(count_table([
         ("Total PDFs found", str(len(pdf_files))),
         ("[green]Successfully processed[/]", f"[green]{batch.processed}[/]"),
+        ("Already done, skipped", str(batch.skipped) if batch.skipped else None),
         ("[red]Failed to process[/]", f"[red]{batch.failed}[/]"),
         ("Total size processed", f"{batch.total_size_mb:.2f} MB"),
         ("Processing time", f"{batch.elapsed_seconds / 60:.1f} minutes"),
@@ -328,8 +341,8 @@ def main() -> int:
     ]))
 
     LOGGER.info(
-        "Processing complete. %d/%d PDFs processed successfully in %.1f minutes",
-        batch.processed, len(pdf_files), batch.elapsed_seconds / 60,
+        "Processing complete. %d/%d PDFs processed successfully in %.1f minutes (%d already done)",
+        batch.processed, len(pdf_files), batch.elapsed_seconds / 60, batch.skipped,
     )
 
     console.print("\n[green]✨ Direct PDF HTR Process Complete! ✨[/]\n")

@@ -129,11 +129,15 @@ def test_no_backup_flag_is_honoured(tmp_path):
     assert guard.dump_backup([{"o:id": 1}], label="ner_links") is None
 
 
-#: Calls that write to Omeka, directly or through a shared write step.
+#: Calls that write to Omeka, directly or through a shared write step. Matched
+#: on the method, not the variable: a client may be called ``omeka``.
 OMEKA_WRITE_CALLS = (
-    "client.update_item(", "client.create_item(", ".delete_item(",
+    ".update_item(", ".create_item(", ".delete_item(", "update_item_text(",
     "update_item_resource_links(", "run_text_updates(", "run_link_update(",
 )
+
+#: Every directory a person runs scripts from.
+SCRIPT_DIRECTORIES = ("AI_*", "NotebookLM", "scripts", "serving")
 
 #: What a write script must use: the guard's flags and gate, or the shared
 #: link write step, which builds them itself.
@@ -142,8 +146,9 @@ WRITE_GUARD_MARKERS = ("add_write_guard_args", "WriteGuard", "run_link_update(")
 
 def _omeka_write_scripts():
     repo_root = Path(__file__).resolve().parent.parent
-    scripts = sorted(repo_root.glob("AI_*/*.py")) + sorted(repo_root.glob("NotebookLM/*.py"))
-    for script in scripts:
+    for script in sorted(
+        script for directory in SCRIPT_DIRECTORIES for script in repo_root.glob(f"{directory}/*.py")
+    ):
         source = script.read_text(encoding="utf-8")
         if any(call in source for call in OMEKA_WRITE_CALLS):
             yield script.relative_to(repo_root).as_posix(), source

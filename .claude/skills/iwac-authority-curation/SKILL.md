@@ -251,8 +251,10 @@ text is still the model's.
 - **Deleting is never part of this skill.** A merge leaves the loser in place;
   the curator deletes it, and only once `04_merge.py` has reported it **safe to
   delete**. That verdict comes after every linking item was repointed and
-  checked, and a fresh search of every property found no item still linking
-  to it. Report the safe list and the unsafe one to the curator separately.
+  checked, and a fresh search found nothing still linking to it. Item sets and
+  media are searched but not repointed: when `links_to_repoint_by_hand` names
+  any, pass them on to the curator, who points them at the survivor before
+  deleting. Report the safe list and the unsafe one to the curator separately.
 - **No item may name the same entity twice in one property.** When a newspaper
   item already lists the survivor as a subject, the merge drops the loser's
   link rather than adding a second one, keeping the link the item already had

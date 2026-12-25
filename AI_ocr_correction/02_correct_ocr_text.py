@@ -40,13 +40,13 @@ from common.llm_provider import (
     get_model_option,
     summary_from_option,
 )
-from common.console_utils import standard_progress
+from common.console_utils import standard_progress, stop_panel
 from common.llm_registry import PROVIDER_GEMINI, clamp_thinking_level
 from common.log_redaction import configure_logging
 from common.artifacts import artifact_matches, invalidate_artifact, commit_artifact
 from common.checkpoint import sha256_file, sha256_text, atomic_write_text
 from common.llm_provider import TruncatedOutputError
-from common.rate_limiter import QuotaExhaustedError, is_quota_exhausted
+from common.rate_limiter import QuotaExhaustedError
 from common.run_context import model_context
 
 # Load environment variables from .env file
@@ -99,11 +99,11 @@ def correct_text_with_llm(client, text: str, system_prompt: str) -> str:
     
     try:
         return client.generate(system_prompt, user_prompt)
+    except QuotaExhaustedError:
+        raise
     except Exception as e:
         # Do NOT fall back to the original text: the caller would save it to
         # Corrected_TXT/ and step 03 would upload uncorrected text to Omeka.
-        if is_quota_exhausted(e):
-            raise QuotaExhaustedError(str(e)) from e
         console.print(f"[red]✗[/] Error during API call: {e}")
         if isinstance(e, TruncatedOutputError):
             console.print("  [dim]Rerun with a smaller --max-length; nothing was saved for this file.[/]")
@@ -251,8 +251,8 @@ def process_txt_files(
             invalidate_artifact(output_file)
             try:
                 success, message = process_file(client, txt_file, output_file, system_prompt, max_length)
-            except QuotaExhaustedError:
-                console.print("[red]Quota exhausted; completed files are safe to resume.[/]")
+            except QuotaExhaustedError as exc:
+                console.print(stop_panel(exc))
                 return success_count, error_count + len(txt_files) - index
             
             if success:

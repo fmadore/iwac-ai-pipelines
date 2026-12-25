@@ -11,6 +11,7 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -29,6 +30,7 @@ from youtube_source import (
     language_prompt_suffix,
     looping_reason,
     most_repeated_ngram,
+    named_language,
     parse_detected_languages,
     parse_iso_duration,
     parse_video_id,
@@ -553,14 +555,99 @@ def test_every_offered_model_can_be_annotated():
         assert "latest" not in model, f"{model} is a rolling alias and cannot be cited"
 
 
-def test_the_two_steps_default_to_the_same_model():
-    """A different default in 02 and 03 mis-attributes an unattended run.
+def upload(tmp_path, monkeypatch, *argv):
+    """Run step 03 on *tmp_path* against a fake archive; return ``(exit code, client)``."""
+    client = MagicMock(base_url="https://archive.example/api")
+    client.get_property_id.return_value = 91
+    client.get_item.side_effect = lambda item_id: {"o:id": item_id}
+    client.update_item.return_value = True
+    monkeypatch.setattr(updater.OmekaClient, "from_env", staticmethod(lambda: client))
+    monkeypatch.setattr(sys, "argv", [
+        "03", "--transcriptions-dir", str(tmp_path), "--backup-dir", str(tmp_path / "backups"), *argv,
+    ])
+    return updater.main(), client
 
-    Step 03's answer becomes the ``iwac:transcriptionModel`` annotation, so if the
-    defaults drift apart, a run that accepted both would stamp the wrong model on
-    correct text — and nothing downstream could tell.
-    """
-    assert load_transcriber().DEFAULT_MODEL == updater.DEFAULT_MODEL_KEY
+
+def test_an_unattended_upload_names_the_model_the_transcripts_record(tmp_path, monkeypatch):
+    """--yes used to ask for the model anyway, offering a default nobody had checked."""
+    write_one(tmp_path)
+
+    code, client = upload(tmp_path, monkeypatch, "--yes")
+
+    assert code == 0
+    (_, written), _ = client.update_item.call_args
+    (value,) = written["bibo:content"]
+    (annotation,) = value["@annotation"]["iwac:transcriptionModel"]
+    assert annotation["display_title"] == "Gemini 3.6 Flash"
+
+
+@pytest.mark.parametrize("argv", [["--yes"], ["--yes", "--model", "gemini-3.8-flash"]])
+def test_two_models_in_one_folder_are_never_uploaded_as_one(tmp_path, monkeypatch, argv):
+    write_one(tmp_path)
+    other = VideoWork(**{**VIDEO.to_json(), "item_id": 108354})
+    write_transcript(
+        tmp_path, other, "[00:00:01] Speaker 1: Amin.", generator="Google gemini-3.8-flash",
+        prompt_label="Full", prompt_sha256="0" * 64, chunks_done=1, chunks_total=1,
+    )
+
+    code, client = upload(tmp_path, monkeypatch, *argv)
+
+    assert code == 1
+    client.update_item.assert_not_called()
+
+
+def test_no_answer_about_the_model_writes_nothing(tmp_path, monkeypatch):
+    write_one(tmp_path)
+
+    def closed(*_):
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", closed)
+    code, client = upload(tmp_path, monkeypatch)
+
+    assert code == 1
+    client.update_item.assert_not_called()
+
+
+@pytest.mark.parametrize("value,name,code", [
+    ("French", "French", "fr"), ("Français", "French", "fr"), ("fr", "French", "fr"),
+    ("Moore", "Mooré", "mos"), ("Ewe", "Ewe", "ee"), ("fr-BF", "French", "fr-BF"),
+    ("Fulfulde (ff)", "Fulfulde", "ff"), ("bm", "bm", "bm"),
+])
+def test_an_asserted_language_carries_its_code(value, name, code):
+    language = named_language(value)
+    assert (language.name_en, language.bcp47) == (name, code)
+
+
+@pytest.mark.parametrize("value", ["Fulfulde", "Fulfulde (Burkina Faso)", "French and Mooré"])
+def test_a_language_with_no_known_code_is_refused(value):
+    """Written as if it were a code, it matched no record and step 04 never linked it."""
+    with pytest.raises(ValueError, match="no code known"):
+        named_language(value)
+
+
+def test_every_language_with_a_record_has_an_english_name():
+    from common.iwac_config import LANGUAGE_LABELS_BY_CODE
+    from youtube_source import LANGUAGE_NAMES_BY_CODE
+
+    assert set(LANGUAGE_NAMES_BY_CODE) == set(LANGUAGE_LABELS_BY_CODE)
+
+
+def test_an_asserted_language_reaches_the_report_as_a_code(tmp_path, monkeypatch):
+    """``--language French`` on an item catalogued Français is not a disagreement."""
+    module = load_transcriber()
+    monkeypatch.setattr(module, "build_gemini_client", lambda key: MagicMock())
+    transcriber = module.YouTubeTranscriber(
+        model="gemini-3.8-flash", transcription_prompt="Transcribe.", prompt_label="Full",
+        api_key="x", forced_language="French",
+    )
+    monkeypatch.setattr(transcriber, "transcribe_chunk", lambda *a: "[00:00:01] Speaker 1: Amin.")
+
+    result = transcriber.transcribe_video(VIDEO, tmp_path)
+    report = json.loads(module.write_language_report(tmp_path, [result]).read_text(encoding="utf-8"))
+
+    assert report[0]["detected"] == [{"name_en": "French", "bcp47": "fr", "share": "dominant"}]
+    assert report[0]["agrees_with_record"] is True
 
 
 def test_the_language_report_merges_rather_than_replacing(tmp_path):

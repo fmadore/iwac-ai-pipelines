@@ -88,10 +88,14 @@ from common.iwac_config import (
     DCTERMS_IDENTIFIER_PROPERTY_ID,
     IWAC_TRANSCRIPTION_MODEL_PROPERTY_ID,
     model_annotation_value,
-    select_model_key,
 )
 from common.omeka_client import OmekaClient
-from common.omeka_text_updater import PropertyTarget, TextUpdate, run_text_updates
+from common.omeka_text_updater import (
+    PropertyTarget,
+    TextUpdate,
+    model_key_from_generators,
+    run_text_updates,
+)
 from common.outcomes import batch_exit_code
 from common.log_redaction import configure_logging
 from common.write_guard import WriteGuard, add_write_guard_args
@@ -118,18 +122,6 @@ def content_target(annotation_value: Optional[Dict] = None) -> PropertyTarget:
         annotation_term=TRANSCRIPTION_MODEL_TERM if annotation_value else None,
         annotation_value=annotation_value,
     )
-
-
-def annotation_key_for(generator: str) -> Optional[str]:
-    """The ``AI_MODEL_ITEMS`` key a ``Generated using:`` header names, if any.
-
-    Headers are written as ``"<vendor> <model id>"`` — ``"Google
-    gemini-3.8-flash"``, ``"Mistral voxtral-mini-2602"`` — and for every model
-    that has an authority item the id *is* the annotation key. Returns ``None``
-    for the ones that do not, which is most of what this pipeline can produce.
-    """
-    model_id = generator.split(' ')[-1].strip() if generator else ''
-    return model_id if model_id in AI_MODEL_ITEMS else None
 
 
 def count_generators(
@@ -170,72 +162,14 @@ def resolve_model_key(
         )
         return None, True
 
-    if len(counts) > 1:
-        # Stricter than AI_youtube_transcription/03, which only warns. One
-        # annotation is written for the whole batch, so a mixed folder
-        # attributes every transcript to whichever model is chosen — and --yes
-        # skips the confirmation panel the warning would have been read on. This
-        # folder accumulates across 02 and 02b runs, so mixing is not exotic.
-        console.print("[red]✗[/] Transcripts in this folder came from more than one model:")
-        for generator, count in counts.most_common():
-            console.print(f"    [dim]{count:>4} × {generator}[/]")
-        console.print(
-            "[red]  One annotation is written for the whole batch, so uploading them "
-            "together would attribute all of them to one model.[/]"
-        )
-        console.print(
-            "[dim]  Move each model's transcripts into their own folder and run this step "
-            "once per folder, or pass --no-model-annotation to write no provenance.[/]"
-        )
-        return None, False
-
-    generator = next(iter(counts))
-    inferred = annotation_key_for(generator)
-
-    if requested:
-        expected = AI_MODEL_ITEMS[requested]['display_title']
-        if inferred and inferred != requested:
-            console.print(
-                f"[yellow]⚠[/] Transcripts record [cyan]{generator}[/] but the annotation "
-                f"will name [cyan]{expected}[/]."
-            )
-        elif inferred is None:
-            # The expected shape for a rolling alias, and the reason a mismatch
-            # is a warning rather than a refusal: only the operator can say
-            # which release answered "gemini-flash-lite-latest" on the day it ran.
-            console.print(
-                f"[dim]Transcripts record {generator}, which no annotation can name; "
-                f"asserting {expected} as asked.[/]"
-            )
-        return requested, True
-
-    if inferred is None:
-        console.print(
-            f"[red]✗[/] Transcripts record [cyan]{generator}[/], which has no entry in "
-            "AI_MODEL_ITEMS, so no annotation can name it."
-        )
-        console.print(
-            "[dim]  Pass --no-model-annotation to upload the text without provenance, or "
-            "--model <key> to assert the pinned release behind a rolling alias.[/]"
-        )
-        return None, False
-
-    if assume_yes:
-        # Not a guess: the transcriber wrote this header itself, which is better
-        # evidence than an unattended run has any other way of getting.
-        console.print(
-            f"[green]✓[/] Annotating as [cyan]{AI_MODEL_ITEMS[inferred]['display_title']}[/], "
-            f"read from the transcripts' header ([dim]{generator}[/])."
-        )
-        return inferred, True
-
-    console.print(f"[dim]Transcripts record {generator}.[/]")
-    try:
-        chosen = select_model_key(default=inferred)
-    except (EOFError, KeyboardInterrupt):
-        console.print("\n[yellow]No answer on stdin — aborted, nothing written.[/]")
-        return None, False
-    return chosen, chosen is not None
+    model_key = model_key_from_generators(
+        console, counts, requested=requested, assume_yes=assume_yes,
+        mixed_advice="Move each model's transcripts into their own folder and run this step "
+                     "once per folder, or pass --no-model-annotation to write no provenance.",
+        unnamed_advice="Pass --no-model-annotation to upload the text without provenance, or "
+                       "--model <key> to assert the pinned release behind a rolling alias.",
+    )
+    return model_key, model_key is not None
 
 
 def search_item_by_identifier(client: OmekaClient, identifier: str) -> Optional[Dict]:
@@ -484,7 +418,8 @@ def main() -> int:
     parser.add_argument(
         "--no-model-annotation", action="store_true",
         help="Upload the text with no iwac:transcriptionModel annotation. The "
-             "only option for a model with no Omeka authority item — Voxtral today.",
+             "only option for a model with no Omeka authority item, such as "
+             "voxtral-mini-2602.",
     )
     parser.add_argument(
         "--include-incomplete", action="store_true",

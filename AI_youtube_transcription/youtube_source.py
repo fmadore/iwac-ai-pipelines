@@ -453,6 +453,45 @@ def catalogued_language_code(label: str) -> Optional[str]:
     return CATALOGUED_LANGUAGE_CODES.get(fold(label))
 
 
+#: English names of the same languages: what detection answers with, what the
+#: prompt uses, and what ``--language`` is most often given.
+LANGUAGE_NAMES_BY_CODE: Dict[str, str] = {
+    "fr": "French", "en": "English", "ar": "Arabic", "ha": "Hausa",
+    "mos": "Mooré", "ee": "Ewe", "kbp": "Kabiyè", "ddn": "Dendi",
+    "de": "German", "it": "Italian", "es": "Spanish", "sl": "Slovene",
+    "dyu": "Dioula",
+}
+
+_LANGUAGE_CODE_RE = re.compile(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*")
+
+
+def named_language(value: str) -> DetectedLanguage:
+    """The language an operator asserts with ``--language``, code included.
+
+    Takes an English name, the authority label or a code (``French``,
+    ``Français``, ``fr``), and ``Name (code)`` for a language outside
+    ``LANGUAGE_LABELS_BY_CODE``. The code is what ``04`` looks a language up
+    by, so a name without a known one is refused rather than written into the
+    report as if it were a code.
+    """
+    value = value.strip()
+    wanted = fold(value)
+    for code, name in LANGUAGE_NAMES_BY_CODE.items():
+        if wanted in (code, fold(name), fold(LANGUAGE_LABELS_BY_CODE[code])):
+            return DetectedLanguage(name_en=name, bcp47=code)
+
+    name, _, rest = value.partition("(")
+    code = rest.rstrip(") ") if rest else value
+    if not _LANGUAGE_CODE_RE.fullmatch(code):
+        raise ValueError(
+            f"--language: no code known for {value!r}. Give the name and its code, "
+            f"as in 'Fulfulde (ff)', or one of: {', '.join(LANGUAGE_NAMES_BY_CODE.values())}."
+        )
+    if not rest or not name.strip():
+        name = LANGUAGE_NAMES_BY_CODE.get(code.split("-", 1)[0].lower(), code)
+    return DetectedLanguage(name_en=name.strip(), bcp47=code)
+
+
 def dominant_languages(languages: List[DetectedLanguage]) -> List[DetectedLanguage]:
     """The detected languages marked dominant, or the first one as a fallback."""
     return [lang for lang in languages if lang.share == "dominant"] or languages[:1]

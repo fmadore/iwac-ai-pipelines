@@ -9,6 +9,87 @@ the changelog tells stories.
 
 ## Unreleased
 
+### 2026-12-25 — Repository audit: lost text, wrong provenance, runs that did not stop
+
+Code and documentation only; nothing was written to Omeka. What still needs a
+live run or a curator's decision is in [docs/PENDING.md](docs/PENDING.md).
+
+**Text and provenance**
+
+- Mistral OCR returns a table beside the page and leaves a link to it in the
+  text (`tbl-0.html`); both readers kept the link's name and dropped the table.
+  `common/mistral_ocr.py` puts the rows back in the `.txt` and in the
+  publication sidecar (version 3), with cells whole and entities decoded. A
+  footnote that reads only `Id.` is no longer dropped as a page number.
+- `AI_ocr_extraction/02 --recitation-fallback mistral` merged Mistral's pages
+  into a text that step 03 stamps as Gemini's. The document now stays in
+  `partial/`, which step 03 does not upload, and its sidecar lists those pages.
+- `AI_sentiment_analysis/01`: a re-analysis that finds an article *Non abordé*
+  removes the subjectivité the earlier one left. An answer marked *Non abordé*
+  that still gives a subjectivité or a polarité is asked again; 158 published
+  Mistral Small answers do (`PANEL_RECORD.md`).
+- `AI_youtube_transcription/03` takes the model from the transcripts' header and
+  refuses a folder with two models' transcripts, as the audio step does.
+  `--language French` writes a code, which step 04 can link.
+- `AI_htr_extraction`: a page cut off after a rephrased request is marked
+  truncated, so its document no longer counts as complete.
+- `AI_ocr_multiview/02` reused page readings made at another thinking level. It
+  now reads those pages again.
+- `AI_audio_summary/02c`: a loop in an undiarized transcript is reported as left
+  in the text. It was reported as collapsed.
+- A summary run that writes one language keeps the other's entry in the upload
+  ledger, which step 03 otherwise took for a curator's correction.
+
+**Stops and cost**
+
+- The six adapters of `common/llm_provider.py` raise `QuotaExhaustedError` on an
+  empty account: any 402, OpenAI's `insufficient_quota`, Anthropic's 400,
+  OpenRouter's 403 for a key at its limit. The text pipelines stop on that class
+  only, so they asked again for every remaining document. The sentiment run
+  caught the stop as one more failed article; it now ends on it.
+- OCR, HTR and the magazine scripts skip a file already complete under the same
+  settings, and `--force` redoes it. A page Gemini refused or cut off is not
+  sent a second time through the Files API.
+- OpenAI requests go through `resolve_reasoning_effort()`, as their checkpoints
+  already did, and a request for as little reasoning as possible reaches the
+  lowest declared level on models without `none` (#30).
+- OpenAI and Mistral structured answers are checked for completeness before they
+  are parsed. A cut-off one was retried as malformed JSON.
+- A `GEMINI_API_KEY` always goes to the Developer API. With
+  `GOOGLE_GENAI_USE_VERTEXAI` in `.env`, only Gemini OCR meant to use Vertex AI,
+  and every other Gemini script sent its key there.
+- Runs that stop early name the cause: a rerouted model was reported as an
+  exhausted quota. The Voxtral and Mistral magazine steps check which model
+  answered. Ctrl-C cancels the requests still queued.
+
+**NER and authorities**
+
+- `AI_NER/03` took the newest `*_reconciled.csv` and so wrote the links `02b`
+  had rejected. Once `02b` has checked that file, step 03 asks for `--input`. A
+  `02b --limit` pilot is saved as `*_checked_sample.csv`.
+- A reconciliation re-run removes the lists of an earlier one when nothing is
+  left to put in them. Matching is 8 to 12 times faster, with identical scores
+  on 320,000 pairs. CSV files that Excel saved are read, and a NER run with a
+  text over 128 KB can be resumed.
+- `AI_authority_curation/04_merge.py` called a record safe to delete while item
+  sets still linked to it. It now searches item sets and media too and lists
+  them, to be repointed by hand first. One search replaces about 380 before and
+  380 after each merge.
+- `AI_reference_indexing/04` looks for a term among the titles and alternatives
+  of every authority set, in a dry run too. A name found elsewhere is left for
+  review, and the run exits 1.
+- The authority write scripts stop before the confirmation when a property ID
+  cannot be resolved; Omeka drops a value sent without one.
+
+**Also**
+
+- `AI_audio_summary/02b` warned about recordings over three hours, a length
+  Mistral documents for `voxtral-mini-2602` only. For the Voxtral 3 models it
+  warns from one hour. `.aac` recordings can be split, and a recording with a
+  failed segment makes the batch exit non-zero.
+- CI's token is read-only. `tests/test_write_guard.py` also reads `scripts/` and
+  `serving/`, and recognises a write whatever the client is called.
+
 ### 2026-12-16 — Public links follow the `iwac-` identifier (IWAC-SEO 1.9)
 
 - `common.iwac_config.item_page_url()` builds the new page form,

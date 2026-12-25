@@ -60,8 +60,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.omeka_client import OmekaClient
 from common.llm_provider import build_llm_client, get_model_option, LLMConfig, BaseLLMClient
 from common.checkpoint import atomic_write_text, sha256_text
-from common.console_utils import standard_progress
+from common.console_utils import standard_progress, stop_panel
+from common.iwac_config import ARTICLE_RESOURCE_CLASS_ID
 from common.log_redaction import configure_logging
+from common.rate_limiter import QuotaExhaustedError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sentiment_core import (  # noqa: E402
@@ -82,9 +84,6 @@ console = Console()
 # ============================================================================
 # CONFIGURATION
 # ============================================================================
-
-#: Omeka resource class for newspaper articles.
-ARTICLE_CLASS_ID = 36
 
 #: An "is already annotated" probe, so the sample is guaranteed comparable.
 #:
@@ -143,7 +142,7 @@ def _items_page(
 
 def _annotated_filters(probe_property_id: int) -> Dict[str, Any]:
     return {
-        "resource_class_id": ARTICLE_CLASS_ID,
+        "resource_class_id": ARTICLE_RESOURCE_CLASS_ID,
         "property[0][property]": probe_property_id,
         "property[0][type]": "ex",
     }
@@ -593,16 +592,21 @@ def main() -> int:
             f"repeat(s) already recorded in [dim]{partial_path.name}[/]\n"
         )
 
-    results, errors = annotate_articles(
-        articles,
-        models,
-        system_prompt,
-        prompt_id,
-        args.repeats,
-        partial_path,
-        done,
-        logger,
-    )
+    try:
+        results, errors = annotate_articles(
+            articles,
+            models,
+            system_prompt,
+            prompt_id,
+            args.repeats,
+            partial_path,
+            done,
+            logger,
+        )
+    except QuotaExhaustedError as exc:
+        console.print(stop_panel(exc))
+        console.print(f"[dim]The answers so far are in {partial_path}. Add --output {out_path} to resume them.[/]")
+        return 1
     payload = build_payload(
         timestamp=timestamp,
         articles=articles,

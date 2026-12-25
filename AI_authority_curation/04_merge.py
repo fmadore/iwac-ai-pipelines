@@ -6,10 +6,10 @@ Reads ``plan_merges.csv`` and, for each row whose ``approve`` is ``yes``, folds
 the ``loser_id`` record into ``survivor_id`` (swap the two columns to merge the
 other way):
 
-1. Every item that links to the loser, through any property, is found. Omeka has
-   no "any property" reverse search, so each property is asked in turn, four at
-   a time; a search that fails aborts that merge, because a half-finished scan
-   reads exactly like "no more links".
+1. Every item that links to the loser, through any property, is found: Omeka's
+   property search takes "any property" when none is named. A search that fails
+   or comes back short aborts that merge, because a half-finished scan reads
+   exactly like "no more links".
 2. Each linking item is PATCHed whole with the link pointed at the survivor, and
    no property may end up naming the survivor twice: a property that already
    links to the survivor keeps that link and drops the loser's, and a survivor
@@ -21,18 +21,21 @@ other way):
 3. The loser's names become ``dcterms:alternative`` values on the survivor,
    unless it already carries them; dates in parentheses are not names.
 4. Every PATCHed item is fetched again and checked: no link to the loser, no
-   property naming the survivor twice, no other value lost. Then every
-   property is searched again for links to the loser. Only a loser with none
-   left and no failed check is reported **safe to delete**. Deleting it is the
-   curator's act, never this script's; the log also lists any field the loser
-   holds that the survivor lacks, to copy by hand before deleting.
+   property naming the survivor twice, no other value lost. Then the search is
+   run again. Only a loser with no link left and no failed check is reported
+   **safe to delete**. Deleting it is the curator's act, never this script's;
+   the log also lists any field the loser holds that the survivor lacks, to
+   copy by hand before deleting.
 
 Identifiers are never touched: the survivor is PATCHed whole and keeps its
 own, and the loser keeps its own until it is deleted. A record's ``iwac-``
 identifier is its public URL, so the log names both (``survivor_iwac_id``,
 ``loser_iwac_id``): deleting the loser makes its URL a 404.
 
-Only items are scanned: a link from a media or an item set is not repointed.
+Only items are repointed. Item sets and media that link to the loser (a
+newspaper's set names its country) are listed in the log and on screen, in a
+dry run too, and the loser is not safe to delete until the curator has
+repointed them: Omeka drops the links to a record it deletes.
 
 Usage:
     python AI_authority_curation/04_merge.py --dry-run
@@ -45,17 +48,16 @@ import copy
 import csv
 import logging
 import sys
-import time
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
+from urllib.parse import urlencode
 
 from rich.console import Console
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.console_utils import count_table, standard_progress  # noqa: E402
-from common.iwac_config import iwac_identifier  # noqa: E402
+from common.iwac_config import iwac_identifier, require_property_ids  # noqa: E402
 from common.log_redaction import configure_logging  # noqa: E402
 from common.omeka_client import OmekaClient  # noqa: E402
 from common.omeka_text_updater import open_backup  # noqa: E402
@@ -76,8 +78,6 @@ logger = logging.getLogger(__name__)
 console = Console()
 OUTPUT_DIR = Path(__file__).resolve().parent / "output"
 APPROVED = {"yes", "y", "oui", "o"}
-MAX_WORKERS = 4
-ATTEMPTS = 3
 
 
 class ScanFailed(RuntimeError):
@@ -95,39 +95,31 @@ def value_count(item: Dict[str, Any]) -> int:
                if ":" in k and not k.startswith("o:") and isinstance(v, list))
 
 
-def all_property_ids(client: OmekaClient) -> List[int]:
-    ids: List[int] = []
-    page = 1
-    while True:
-        result = client.get_resource(f"{client.base_url}/properties?per_page=100&page={page}")
-        if not isinstance(result, list):
-            raise ScanFailed(f"could not list properties (page {page})")
-        if not result:
-            return ids
-        ids += [int(p["o:id"]) for p in result]
-        page += 1
+def _links_to(target: int) -> Dict[str, Any]:
+    """The search for resources that link to *target*. No property named: any will do."""
+    return {"property[0][property]": "", "property[0][type]": "res", "property[0][text]": target}
 
 
-def linking_items(client: OmekaClient, target: int, property_ids: List[int]) -> Dict[int, Set[int]]:
-    """``{item_id: {property ids}}`` for every item linking to *target*."""
+def linking_items(client: OmekaClient, target: int) -> Set[int]:
+    """Every item that links to *target*, through any property."""
+    try:
+        expected = client.count_items(**_links_to(target))
+        found = {int(item["o:id"]) for item in client.iter_items(**_links_to(target))}
+    except Exception as exc:  # noqa: BLE001 - any failure aborts this merge
+        raise ScanFailed(f"search for items linking to {target} failed: {exc}") from exc
+    if len(found) != expected:
+        raise ScanFailed(f"search for items linking to {target} returned {len(found)} of {expected}")
+    return found
 
-    def search(pid: int) -> List[int]:
-        for attempt in range(ATTEMPTS):
-            try:
-                return [int(i["o:id"]) for i in client.get_items(**{
-                    "property[0][property]": pid, "property[0][type]": "res",
-                    "property[0][text]": target})]
-            except Exception as exc:  # noqa: BLE001 - any failure aborts the merge below
-                if attempt == ATTEMPTS - 1:
-                    raise ScanFailed(f"search on property {pid} failed: {exc}") from exc
-                time.sleep(2 ** attempt)
-        return []
 
-    found: Dict[int, Set[int]] = {}
-    with ThreadPoolExecutor(MAX_WORKERS) as executor:
-        for pid, ids in zip(property_ids, executor.map(search, property_ids), strict=True):
-            for item_id in ids:
-                found.setdefault(item_id, set()).add(pid)
+def linking_elsewhere(client: OmekaClient, target: int) -> List[str]:
+    """The item sets and media that link to *target*, which this script leaves as they are."""
+    found: List[str] = []
+    for path, label in (("item_sets", "item set"), ("media", "media")):
+        listed = client.get_resource(f"{client.base_url}/{path}?{urlencode({**_links_to(target), 'per_page': 100})}")
+        if not isinstance(listed, list):
+            raise ScanFailed(f"search for {path} linking to {target} failed")
+        found += [f"{label} {resource['o:id']}" for resource in listed]
     return found
 
 
@@ -136,14 +128,13 @@ def alternative_value(name: str, property_id: int) -> Dict[str, Any]:
             "is_public": True, "@value": name}
 
 
-def merge_one(client: OmekaClient, survivor_id: int, loser_id: int, property_ids: List[int],
-              alternative_pid: int, topical_ids: Dict[str, int], guard: WriteGuard,
-              sink) -> Dict[str, Any]:
+def merge_one(client: OmekaClient, survivor_id: int, loser_id: int, property_ids: Dict[str, int],
+              guard: WriteGuard, sink) -> Dict[str, Any]:
     survivor, loser = client.get_item(survivor_id), client.get_item(loser_id)
     if not survivor or not loser:
         return {"status": "not_found"}
-    links = linking_items(client, loser_id, property_ids)
-    links.pop(loser_id, None)
+    links = linking_items(client, loser_id) - {loser_id}
+    elsewhere = linking_elsewhere(client, loser_id)
     names = missing_alternatives(survivor, loser)
     extra_fields = sorted(k for k in loser if ":" in k and not k.startswith("o:")
                           and loser.get(k) and not survivor.get(k))
@@ -153,10 +144,11 @@ def merge_one(client: OmekaClient, survivor_id: int, loser_id: int, property_ids
               "alternatives_added": len(names),
               "survivor_iwac_id": iwac_identifier(survivor) or "",
               "loser_iwac_id": iwac_identifier(loser) or "",
-              "loser_fields_survivor_lacks": " ".join(extra_fields), "check_failures": 0}
+              "loser_fields_survivor_lacks": " ".join(extra_fields),
+              "links_to_repoint_by_hand": ", ".join(elsewhere), "check_failures": 0}
     # The survivor is visited even when it does not link to the loser: it
     # gains the loser's names.
-    for item_id in sorted(set(links) | {survivor_id}):
+    for item_id in sorted(links | {survivor_id}):
         item = client.get_item(item_id)
         if not item:
             report["check_failures"] += 1
@@ -165,12 +157,12 @@ def merge_one(client: OmekaClient, survivor_id: int, loser_id: int, property_ids
         retargeted, dropped = repoint_links(item, loser_id, survivor_id, client.base_url)
         moved = 0
         if kind and item_id != survivor_id:
-            moved, merged_away = move_topical_links(item, survivor_id, kind, topical_ids)
+            moved, merged_away = move_topical_links(item, survivor_id, kind, property_ids)
             dropped += merged_away
         added = 0
         if item_id == survivor_id and names:
             item.setdefault("dcterms:alternative", []).extend(
-                alternative_value(n, alternative_pid) for n in names)
+                alternative_value(n, property_ids["dcterms:alternative"]) for n in names)
             added = len(names)
         if not (retargeted or dropped or added or moved):
             continue
@@ -192,14 +184,11 @@ def merge_one(client: OmekaClient, survivor_id: int, loser_id: int, property_ids
             report["check_failures"] += 1
 
     if not guard.dry_run:
-        # Every property again, not only those that held links: this answers
-        # "may the loser be deleted?", and a partial rescan cannot.
-        remaining = linking_items(client, loser_id, property_ids)
-        remaining.pop(loser_id, None)
+        remaining = linking_items(client, loser_id) - {loser_id}
         report["links_left_on_loser"] = len(remaining)
         if remaining:
             report["check_failures"] += 1
-        report["safe_to_delete"] = "yes" if not report["check_failures"] else "no"
+        report["safe_to_delete"] = "no" if report["check_failures"] or elsewhere else "yes"
     report["status"] = ("would_merge" if guard.dry_run else
                         "merged, verified" if not report["check_failures"] else "merged, CHECK FAILED")
     return report
@@ -240,14 +229,16 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     guard = WriteGuard.from_args(args, default_backup_dir=run_dir / "backups")
     client = OmekaClient.from_env()
+    try:
+        property_ids = require_property_ids(client, ("dcterms:alternative", *TOPICAL_TERMS))
+    except LookupError as exc:
+        console.print(f"[red]{exc}[/]")
+        return 1
     if not guard.confirm(console, action="Merge duplicate authorities (repoint links, keep names)",
                          base_url=client.base_url, item_count=len(rows),
                          details=["Losers are left in place for you to delete by hand."],
                          title="About to merge in Omeka"):
         return 1
-    property_ids = all_property_ids(client)
-    alternative_pid = client.get_property_id("dcterms:alternative")
-    topical_ids = {term: client.get_property_id(term) for term in TOPICAL_TERMS}
 
     results: List[Dict[str, Any]] = []
     with open_backup(guard.backup_dir if guard.backup_enabled else None,
@@ -257,15 +248,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         for row in rows:
             survivor_id, loser_id = int(row["survivor_id"]), int(row["loser_id"])
             try:
-                report = merge_one(client, survivor_id, loser_id, property_ids, alternative_pid,
-                                   topical_ids, guard, sink)
+                report = merge_one(client, survivor_id, loser_id, property_ids, guard, sink)
             except ScanFailed as exc:
                 report = {"status": f"aborted: {exc}"}
             results.append({"survivor_id": survivor_id, "loser_id": loser_id, **report})
             progress.advance(task)
 
     columns = ["survivor_id", "loser_id", "status", "safe_to_delete", "linking_items", "retargeted",
-               "dropped", "moved_property", "alternatives_added", "links_left_on_loser", "check_failures",
+               "dropped", "moved_property", "alternatives_added", "links_left_on_loser",
+               "links_to_repoint_by_hand", "check_failures",
                "loser_fields_survivor_lacks", "survivor_iwac_id", "loser_iwac_id"]
     log_path = run_dir / f"merged_{'dryrun_' if guard.dry_run else ''}{datetime.now():%Y%m%dT%H%M%S}.csv"
     with log_path.open("w", encoding="utf-8", newline="") as handle:
@@ -280,11 +271,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         safe = [r["loser_id"] for r in results if r.get("safe_to_delete") == "yes"]
         unsafe = [r["loser_id"] for r in results if r.get("safe_to_delete") == "no"]
         if safe:
-            console.print(f"[green]Safe to delete by hand (no item links to them, all properties "
-                          f"rescanned): {safe}[/]")
+            console.print(f"[green]Safe to delete by hand (nothing links to them any more): {safe}[/]")
         if unsafe:
-            console.print(f"[red]Do NOT delete yet: links or checks still fail for {unsafe}. "
+            console.print(f"[red]Do NOT delete yet: links are left or a check failed for {unsafe}. "
                           "See the log.[/]")
+    for r in results:
+        if r.get("links_to_repoint_by_hand"):
+            console.print(f"[yellow]{r['loser_id']} is also linked from {r['links_to_repoint_by_hand']}. "
+                          f"Point those at {r['survivor_id']} by hand before deleting it.[/]")
     named = [f"{r['loser_id']} ({r['loser_iwac_id']})" for r in results if r.get("loser_iwac_id")]
     if named:
         console.print(f"[yellow]Public URLs that stop resolving once the loser is deleted: "
@@ -303,8 +297,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             done.append(decision_log.Decision(decision_log.today(), "merge", pair, loser_title, "done",
                                               "curator via plan", f"{loser_title} merged into {survivor_title}",
                                               source))
-            done.append(decision_log.Decision(decision_log.today(), "delete", (pair[1],), loser_title, "pending",
-                                              "curator", "merged loser, no links left", source))
+            left = r["links_to_repoint_by_hand"]
+            done.append(decision_log.Decision(
+                decision_log.today(), "delete", (pair[1],), loser_title, "pending", "curator",
+                f"merged loser; first point {left} at {pair[0]}" if left else "merged loser, no links left",
+                source))
         recorded = decision_log.append(done + decision_log.refusals_from_plan(plan, source))
         if recorded:
             console.print(f"{recorded} decision(s) recorded in decisions.csv; deletions left to you: "

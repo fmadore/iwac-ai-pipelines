@@ -46,12 +46,13 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Tuple
 
 from rich.console import Console
 
 from common.checkpoint import sha256_text
 from common.console_utils import count_table, standard_progress
+from common.iwac_config import AI_MODEL_ITEMS, select_model_key
 from common.omeka_client import OmekaClient
 from common.write_guard import WriteGuard
 
@@ -356,6 +357,90 @@ def update_item_text(
     return "updated" if client.update_item(int(item_id), item_data) else "failed"
 
 
+def annotation_key_for(generator: str) -> Optional[str]:
+    """The ``AI_MODEL_ITEMS`` key a ``Generated using:`` header names, if any.
+
+    The transcribers write it as ``"<vendor> <model id>"`` — ``"Google
+    gemini-3.8-flash"``, ``"Mistral voxtral-mini-2602"`` — and for every model
+    that has an authority item the id *is* the annotation key. ``None`` for a
+    rolling alias or a model with no authority item: no annotation can name it.
+    """
+    model_id = generator.split(" ")[-1].strip() if generator else ""
+    return model_id if model_id in AI_MODEL_ITEMS else None
+
+
+def model_key_from_generators(
+    console: Console,
+    generators: Mapping[str, int],
+    *,
+    requested: Optional[str],
+    assume_yes: bool,
+    mixed_advice: str,
+    unnamed_advice: str,
+) -> Optional[str]:
+    """Decide which model the annotation on a batch of transcripts names.
+
+    *generators* counts the ``Generated using:`` headers of the batch. Returns
+    ``None`` when the operator has to say something more explicit before
+    anything is written: the transcripts came from more than one model, or the
+    header names nothing an annotation can cite and no model was *requested*.
+    """
+    if len(generators) > 1:
+        # Refused rather than warned about: one annotation is written for the
+        # whole batch, so a mixed folder attributes every transcript to
+        # whichever model is chosen, and --yes skips the panel a warning would
+        # have been read on.
+        console.print("[red]✗[/] Transcripts in this folder came from more than one model:")
+        for generator, count in sorted(generators.items(), key=lambda pair: -pair[1]):
+            console.print(f"    [dim]{count:>4} × {generator}[/]")
+        console.print(
+            "[red]  One annotation is written for the whole batch, so uploading them "
+            "together would attribute all of them to one model.[/]"
+        )
+        console.print(f"[dim]  {mixed_advice}[/]")
+        return None
+
+    generator = next(iter(generators))
+    inferred = annotation_key_for(generator)
+
+    if requested:
+        expected = AI_MODEL_ITEMS[requested]["display_title"]
+        if inferred and inferred != requested:
+            console.print(
+                f"[yellow]⚠[/] Transcripts record [cyan]{generator}[/] but the annotation "
+                f"will name [cyan]{expected}[/]."
+            )
+        elif inferred is None:
+            # The expected shape for a rolling alias, and the reason a mismatch
+            # is a warning rather than a refusal: only the operator can say
+            # which release answered "gemini-flash-lite-latest" on the day it ran.
+            console.print(
+                f"[dim]Transcripts record {generator}, which no annotation can name; "
+                f"asserting {expected} as asked.[/]"
+            )
+        return requested
+
+    if inferred is None:
+        console.print(
+            f"[red]✗[/] Transcripts record [cyan]{generator}[/], which has no entry in "
+            "AI_MODEL_ITEMS, so no annotation can name it."
+        )
+        console.print(f"[dim]  {unnamed_advice}[/]")
+        return None
+
+    if assume_yes:
+        # Not a guess: the transcriber wrote this header itself, which is better
+        # evidence than an unattended run has any other way of getting.
+        console.print(
+            f"[green]✓[/] Annotating as [cyan]{AI_MODEL_ITEMS[inferred]['display_title']}[/], "
+            f"read from the transcripts' header ([dim]{generator}[/])."
+        )
+        return inferred
+
+    console.print(f"[dim]Transcripts record {generator}.[/]")
+    return select_model_key(default=inferred)
+
+
 def ledger_key(target: PropertyTarget) -> str:
     """One ledger entry per property and language: ``bibo:shortDescription@fr``."""
     return f"{target.term}@{target.language or '*'}"
@@ -377,9 +462,11 @@ class UploadLedger:
       write there (a curator's edit, or a value from before the ledger), so it
       is not overwritten without the operator saying so.
 
-    Append-only JSONL, flushed and synced per record; the last record for an
-    item wins, a torn final line from a killed run is skipped, and records are
-    scoped to the Omeka instance (``base_url``) they describe.
+    Append-only JSONL, flushed and synced per record; the last record for each
+    property and language of an item wins, so a run that writes only the English
+    text keeps what is known about the French one. A torn final line from a
+    killed run is skipped, and records are scoped to the Omeka instance
+    (``base_url``) they describe.
     """
 
     def __init__(self, path: Path, base_url: str) -> None:
@@ -397,7 +484,9 @@ class UploadLedger:
                 except json.JSONDecodeError:
                     continue
                 if isinstance(record, dict) and record.get("base_url") == base_url:
-                    ledger._entries[int(record["item_id"])] = dict(record["digests"])
+                    ledger._entries.setdefault(int(record["item_id"]), {}).update(
+                        record["digests"]
+                    )
         return ledger
 
     @staticmethod

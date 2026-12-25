@@ -1,8 +1,13 @@
-"""Tests for the shared ffmpeg utilities: cleanup and MIME types."""
+"""Tests for the shared ffmpeg utilities: cleanup, MIME types, export formats."""
 
+import os
+import shutil
 from pathlib import Path
 
-from common.ffmpeg_utils import cleanup_files, get_mime_type
+import pytest
+
+from common import ffmpeg_utils
+from common.ffmpeg_utils import FFmpegPaths, cleanup_files, get_mime_type, split_audio
 
 
 def test_cleanup_removes_file_but_keeps_parent_by_default(tmp_path):
@@ -44,3 +49,33 @@ def test_mime_type_of_a_container_in_both_tables_depends_on_the_use():
     assert get_mime_type(Path("clip.webm"), video=True) == "video/webm"
     assert get_mime_type(Path("talk.mp3"), video=True) == "audio/mpeg"
     assert get_mime_type(Path("clip.MOV")) == "video/quicktime"
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+@pytest.mark.parametrize("extension", ["aac", "m4a", "mp3"])
+def test_a_recording_is_split_in_its_own_format(tmp_path, extension):
+    """ffmpeg has no muxer called "aac": every .aac recording was sent whole."""
+    from pydub import AudioSegment
+
+    source = tmp_path / f"sermon.{extension}"
+    AudioSegment.silent(duration=61_000).export(
+        source, format=ffmpeg_utils.AUDIO_EXPORT_FORMAT_MAP[extension]
+    )
+
+    segments = split_audio(source, tmp_path / "segments", segment_minutes=1)
+
+    assert len(segments) == 2
+    assert all(path.suffix == f".{extension}" and path.stat().st_size for path in segments)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="uses a shell script")
+def test_a_title_in_another_encoding_does_not_lose_the_duration(tmp_path, monkeypatch):
+    """ffprobe repeats a file's tags on stderr as they are, whatever their encoding."""
+    ffprobe = tmp_path / "ffprobe"
+    ffprobe.write_text("#!/bin/sh\nprintf 'pr\\351che' >&2\necho 12.5\n", encoding="ascii")
+    ffprobe.chmod(0o755)
+    monkeypatch.setattr(
+        ffmpeg_utils, "get_ffmpeg_paths", lambda: FFmpegPaths("ffmpeg", str(ffprobe))
+    )
+
+    assert ffmpeg_utils.probe_duration_seconds(tmp_path / "sermon.mp3") == 12.5

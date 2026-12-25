@@ -56,25 +56,25 @@ modules in depth; the rest are only described here:
 
 | module | purpose |
 |---|---|
-| `iwac_config.py` | IWAC-instance constants: property IDs, authority item sets, `AI_MODEL_ITEMS` |
-| `gemini_utils.py` | Gemini plumbing for multimodal scripts: generation config, Files API upload, text extraction that skips `thought` parts, `finish_reason_name()`, the shared `TRUNCATION_MARKER` |
+| `iwac_config.py` | IWAC-instance constants: property IDs, authority item sets, `AI_MODEL_ITEMS`; `require_property_ids()` for a script about to write |
+| `gemini_utils.py` | Gemini plumbing for multimodal scripts: the client and its choice between a Developer API key and Vertex AI, generation config, Files API upload, text extraction that skips `thought` parts, `finish_reason_name()`, the shared `TRUNCATION_MARKER` |
 | `claude_page_processor.py` | The same page loop with Claude reading each page (`build_claude_client()`, `ClaudePageProcessor`): PDF `document` block, effort instead of a thinking level, a refused page recorded as failed rather than re-run on another model |
-| `gemini_page_processor.py` | The page-by-page Gemini PDF loop shared by OCR and HTR: inline→Files-API fallback, retry policy, `finish_reason` handling, page markers, batch driver |
-| `omeka_text_updater.py` | The `03` write step shared by summary/OCR/correction/transcription: change detection, `@annotation` attachment, `@language`-tagged values, several values per item in one PATCH, `--dry-run`, confirmation gate |
+| `gemini_page_processor.py` | The page-by-page Gemini PDF loop shared by OCR and HTR: inline→Files-API fallback, retry policy, `finish_reason` handling, page markers, batch driver that skips finished PDFs; a page read by another model (`PageFallback`) keeps its document in `partial/` |
+| `omeka_text_updater.py` | The `03` write step shared by summary/OCR/correction/transcription: change detection, `@annotation` attachment, `@language`-tagged values, several values per item in one PATCH, `--dry-run`, confirmation gate; `model_key_from_generators()` names the model from transcript headers |
 | `omeka_link_updater.py` | The same idempotent write for *resource-link* properties (`dcterms:subject`, `dcterms:spatial`): dedup against existing links, `iwac:nerModel` annotation on every link added, whole-item PATCH, `dry_run`, pre-write snapshot; `provenance_model_key()` follows a `*_reconciled.csv` back to the checkpoint that names its model |
 | `write_guard.py` | The gate in front of every bulk write: `--dry-run`, `--yes`, `--backup-dir`, `--no-backup`, pre-write payload dump, one confirmation panel (the text updater's `confirm_write` delegates to it) |
-| `link_update_cli.py` | The whole link write step shared by `AI_NER/03` and `AI_reference_indexing/05`: provenance model from the checkpoint, batch pre-fetch, annotated links, gate and dump |
+| `link_update_cli.py` | The whole link write step shared by `AI_NER/03` and `AI_reference_indexing/05`: provenance model from the checkpoint, batch pre-fetch, annotated links, gate and dump; asks for `--input` once `AI_NER/02b` has checked the newest file |
 | `reconciliation_cli.py` | The whole reconciliation run shared by `AI_NER/02` and `AI_reference_indexing/03` |
 | `checkpoint.py` | Atomic JSON checkpoints for resumable runs: a stored fingerprint of model, prompt and input decides resume vs. regenerate; `read_checkpoint_context()` is how a write step learns which model made the file it uploads |
 | `artifacts.py` | The `.artifact.json` sidecar beside each output file: invalidated before generation, committed last with source and output hashes; `validated_model()` refuses mixed or tampered output before a write step builds a single PATCH |
 | `run_context.py` | `model_context()`: the model and configuration a run *sends*, after the same clamping the client applies — what checkpoints and sidecars record |
-| `outcomes.py` | `batch_exit_code()`: failed, missing, empty or incomplete requested items make a batch exit non-zero; `pool_until_quota()`: a thread pool that yields each job's result or error but stops — pending jobs cancelled, the error re-raised — on `QuotaExhaustedError` |
+| `outcomes.py` | `batch_exit_code()`: failed, missing, empty or incomplete requested items make a batch exit non-zero; `pool_until_quota()`: a thread pool that yields each job's result or error but stops — pending jobs cancelled, the error re-raised — on `QuotaExhaustedError` or Ctrl-C |
 | `instrument.py` | The model/reasoning/prompt identity that offline sentiment annotation, shard merging and cache import compare |
 | `log_redaction.py` | `configure_logging()`, called at the top of every entry point's `main()` and never at import: root logger, `httpx` held at WARNING, and credential redaction, which masks Omeka and provider keys in anything urllib3 or an SDK logs — Omeka only accepts credentials as query parameters and `requests` echoes the URL in its error messages |
-| `console_utils.py` | `standard_progress()`, `key_value_table()`, `count_table()` — one definition of the rich furniture every pipeline prints |
+| `console_utils.py` | `standard_progress()`, `key_value_table()`, `count_table()`, `stop_panel()` — one definition of the rich furniture every pipeline prints |
 | `downloader.py` | `stream_download()` — streaming download via a `.part` temp file, used by the PDF and media downloaders |
 | `prompt_loader.py` | Discovery and interactive selection for pipelines holding several `prompts/*.md` |
-| `mistral_ocr.py` | Mistral Document AI: the pinned OCR model id, Markdown→plain-text normalisation, block classification (body / apparatus / furniture) and the >50 MB split. Shared by `AI_ocr_extraction/02` and `AI_publication_extraction/02` |
+| `mistral_ocr.py` | Mistral Document AI: the pinned OCR model id, tables put back where the page only names them, Markdown→plain-text normalisation, block classification (body / apparatus / furniture) and the >50 MB split. Shared by `AI_ocr_extraction/02` and `AI_publication_extraction/02` |
 | `pdf_downloader.py` | Shared Omeka PDF download step (`AI_ocr_extraction/01`, `AI_summary_issue/01`) |
 | `pdf_utils.py` | `PdfPageSource` (parse once, serve many pages) and page counts |
 | `reconciliation.py` | Fuzzy matching of extracted entities against authority records |
@@ -134,20 +134,20 @@ never branch on a model name to pick the rung.
 and `DOCUMENT_MODELS` offer `gemini-3.8-flash`, not the rolling
 `gemini-flash`, because whatever a tier picks is what step 03 stamps into an
 `iwac:*Model` annotation — and a rolling alias reports its own version as the
-string "Gemini Flash Latest". `TEXT_FULL_MODELS` still carries rolling entries on
-purpose: OCR correction writes no annotation of its own.
+string "Gemini Flash Latest". `TEXT_FULL_MODELS` is pinned as well, although OCR
+correction writes no annotation of its own.
 
 **A pinned id is a request, not a guarantee.** Google retired
 `gemini-3.7-flash` by answering it with Gemini 3.8 Flash: no error, only
 `response.model_version` to tell, while every write step went on stamping 3.7.
 `llm_registry.check_served_model()` compares the two on every Gemini response —
 `build_gemini_client()` wraps `generate_content` with it and the text adapter
-calls it — and raises `ServedModelMismatchError`, a `QuotaExhaustedError`, so
-the run stops and keeps what it saved. Never catch it to carry on. When a
-vendor announces such a re-route (Gemini 4 Argon → Carbon on 2026-12-15),
-drop the key and alias its names to the model that will answer, so a saved
-command still runs and records the truth; move its authority item to
-`RETIRED_AI_MODEL_ITEM_IDS`.
+calls it — and on every Mistral OCR and Voxtral one. It raises
+`ServedModelMismatchError`, a `QuotaExhaustedError`, so the run stops and keeps
+what it saved. Never catch it to carry on. When a vendor announces such a
+re-route (Gemini 4 Argon → Carbon on 2026-12-15), drop the key and alias its
+names to the model that will answer, so a saved command still runs and records
+the truth; move its authority item to `RETIRED_AI_MODEL_ITEM_IDS`.
 
 **The system prompt is the cache prefix; keep it byte-identical.** Every
 client caches the shared system prompt and nothing after it: OpenAI through an
@@ -191,7 +191,9 @@ they need capabilities the shared provider does not expose. They must still use
 deadline, plus `common/rate_limiter.py`: call `wait()` before each request, and translate provider
 errors with `is_quota_exhausted()` so daily-quota exhaustion raises
 `QuotaExhaustedError` (save partial results, stop) instead of being retried like a
-transient 429.
+transient 429. The text adapters raise it themselves. Give `build_gemini_client()`
+the key: that pins the Developer API, where `GOOGLE_GENAI_USE_VERTEXAI` alone
+would send the key to Vertex AI.
 
 **A dedicated ASR model is not a small chat model, and its guardrails are yours.**
 `gemini-transcribe-1` (`AI_audio_summary/02c`, replacing `gemini-3.5-transcribe`)
@@ -232,6 +234,12 @@ ignores arguments treats a typo as consent. Every entry point that PATCHes or PO
 now goes through `common/write_guard.py` — argument parsing, `--dry-run`, a pre-write
 payload dump, and a confirmation gate — and `tests/test_write_guard.py` fails if a new
 write script skips it. Never run one of these scripts to "see what it does".
+
+**A `None` property ID loses the value.** `get_property_id()` answers `None` for
+an unknown term and for a failed request alike, and Omeka drops a value sent with
+a null property while answering 200. Resolve IDs with
+`iwac_config.require_property_ids()` before the confirmation, never inline in a
+payload.
 
 **`upsert_property_value()` drops `@annotation` and ignores `@language`.** It rebuilds
 the value object from five keys when appending to a property that has no literal yet,

@@ -1,11 +1,11 @@
 """
 Shared rich console furniture for the pipeline scripts.
 
-Every pipeline printed the same three things with slightly different code: a
+Every pipeline printed the same things with slightly different code: a
 five-column progress bar, a two-column "Setting / Value" configuration table,
-and a two-column "Metric / Count" summary. Twenty-two hand-built ``Progress``
-stacks had drifted apart in column order and spinner choice; this module makes
-them one definition.
+a two-column "Metric / Count" summary, and the panel that says why a run
+stopped. Twenty-two hand-built ``Progress`` stacks had drifted apart in column
+order and spinner choice; this module makes them one definition.
 
 Usage:
     from common.console_utils import count_table, key_value_table, standard_progress
@@ -22,6 +22,8 @@ from typing import Iterable, Optional, Sequence, Tuple
 
 from rich import box
 from rich.console import Console
+from rich.markup import escape
+from rich.panel import Panel
 from rich.progress import (
     BarColumn,
     Progress,
@@ -32,6 +34,8 @@ from rich.progress import (
     TimeRemainingColumn,
 )
 from rich.table import Table
+
+from common.rate_limiter import ServedModelMismatchError
 
 # Rows are (label, value) pairs; values may carry rich markup.
 Rows = Iterable[Tuple[str, str]]
@@ -102,6 +106,27 @@ def count_table(rows: Rows, *, title: Optional[str] = None) -> Table:
             continue
         table.add_row(label, str(value))
     return table
+
+
+def stop_panel(error: Exception) -> Panel:
+    """The panel for a run that a ``QuotaExhaustedError`` ended early.
+
+    A served-model mismatch stops a run through the same class, and waiting for
+    a quota to reset does nothing for it, so the panel names the real reason.
+    """
+    if isinstance(error, ServedModelMismatchError):
+        title = "Another model answered"
+        advice = "Choose a model the provider still serves; see docs/PENDING.md before adding one."
+    else:
+        title = "Quota or credit exhausted"
+        advice = "Wait for the quota to reset, or top up the account, then run the same command again."
+    message = f"{escape(str(error))}\n" if str(error) else ""
+    return Panel(
+        f"[red bold]{title}: stopping all processing.[/]\n{message}"
+        f"What was finished before this has been saved. {advice}",
+        title=title,
+        border_style="red",
+    )
 
 
 def print_file_table(

@@ -78,6 +78,7 @@ DCTERMS_SUBJECT_PROPERTY_ID = 3
 DCTERMS_TYPE_PROPERTY_ID = 8
 DCTERMS_IDENTIFIER_PROPERTY_ID = 10
 DCTERMS_LANGUAGE_PROPERTY_ID = 12
+DCTERMS_ALTERNATIVE_PROPERTY_ID = 17
 DCTERMS_TABLE_OF_CONTENTS_PROPERTY_ID = 18
 DCTERMS_SPATIAL_PROPERTY_ID = 40
 BIBO_CONTENT_PROPERTY_ID = 91
@@ -94,8 +95,8 @@ IWAC_SUMMARY_MODEL_PROPERTY_ID = 313  # iwac:summaryModel ("AI Model - Summary")
 #: ``AI_youtube_transcription/03`` became the first step to write it; before
 #: that a transcription's model was recorded nowhere but the file header on
 #: disk. ``AI_audio_summary/03`` writes it too since 2026-08-27 — but only for
-#: the models that have an authority item, which is neither Voxtral nor either
-#: of the rolling Gemini aliases that step 02 offers.
+#: the models that have an authority item: not ``voxtral-mini-2602``, nor a
+#: rolling Gemini alias.
 IWAC_TRANSCRIPTION_MODEL_PROPERTY_ID = 315
 #: iwac:nerModel ("AI Model - NER"). Declared with the vocabulary but written by
 #: nothing until 2026-09-02, when ``AI_NER/03`` and ``AI_reference_indexing/05``
@@ -132,6 +133,10 @@ AUTHORITY_RECORD_TYPE_ITEM_ID = 67568
 #: Item set behind custom vocab 6, where the ``dcterms:language`` authority
 #: records live alongside the other "Notice d'autorité" items.
 AUTHORITY_ITEM_SET_ID = 267
+
+#: "Notices d'autorités à traiter": title-only stubs waiting for
+#: ``AI_authority_curation/05_sort.py`` to file them into an authority set.
+UNSORTED_AUTHORITY_ITEM_SET_ID = 12826
 
 #: ``dcterms:language`` links to an authority item whose title is a FRENCH
 #: language name — there is no ISO code anywhere in the record. This maps the
@@ -324,6 +329,24 @@ def resolve_property_ids(client, terms: Iterable[str]) -> Dict[str, int]:
     return {term: available[term] for term in wanted}
 
 
+def require_property_ids(client, terms: Iterable[str]) -> Dict[str, int]:
+    """Resolve terms of any vocabulary, one request each, for a script about to write.
+
+    ``OmekaClient.get_property_id()`` answers ``None`` for an unknown term and
+    for a failed request alike, and Omeka drops a value sent with a null
+    property while answering 200. Resolve what a run needs here, before it
+    asks for confirmation.
+
+    Raises:
+        LookupError: naming every term that could not be resolved.
+    """
+    found = {term: client.get_property_id(term) for term in terms}
+    missing = [term for term, property_id in found.items() if property_id is None]
+    if missing:
+        raise LookupError(f"Could not resolve the property ID of {', '.join(missing)}: nothing was written.")
+    return found
+
+
 def item_api_url(base_url: str, item_id: int) -> str:
     """Build an item's API ``@id`` from the client's base URL.
 
@@ -369,8 +392,9 @@ def item_page_url(base_url: str, item_id: int, site_slug: str = IWAC_SITE_SLUG, 
 def select_model_key(default: Optional[str] = None) -> Optional[str]:
     """Prompt for the AI model that produced the content being written.
 
-    Returns the chosen ``AI_MODEL_ITEMS`` key, or ``None`` if the input was
-    invalid. Plain print/input keeps this module dependency-free, matching
+    Returns the chosen ``AI_MODEL_ITEMS`` key, or ``None`` when the input was
+    invalid or there was none (a closed stdin, Ctrl-C). Plain print/input keeps
+    this module dependency-free, matching
     ``llm_provider.prompt_for_model_choice``.
     """
     keys = list(AI_MODEL_ITEMS)
@@ -381,7 +405,11 @@ def select_model_key(default: Optional[str] = None) -> Optional[str]:
         model = AI_MODEL_ITEMS[key]
         print(f"  {number}) {model['display_title']} (item {model['item_id']})")
 
-    choice = input(f"Enter choice [{default_index}]: ").strip() or str(default_index)
+    try:
+        choice = input(f"Enter choice [{default_index}]: ").strip() or str(default_index)
+    except (EOFError, KeyboardInterrupt):
+        print("\nNo answer — nothing written. Pass --model to run unattended.")
+        return None
     if choice.isdigit() and 1 <= int(choice) <= len(keys):
         return keys[int(choice) - 1]
     print("Invalid choice.")

@@ -157,6 +157,7 @@ def load_csv_ids(path: Path, id_column: str) -> set[str]:
     path = Path(path)
     if not path.exists() or path.stat().st_size == 0:
         return set()
+    csv.field_size_limit(10 * 1024 * 1024)  # a row can carry a document's full text; the default is 128 KB
     with path.open("r", encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle)
         if not reader.fieldnames or id_column not in reader.fieldnames:

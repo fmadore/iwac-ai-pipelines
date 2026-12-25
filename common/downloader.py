@@ -37,7 +37,8 @@ def stream_download(
     """Stream *url* to *file_path*, via a ``.part`` file renamed on success.
 
     A truncated transfer is detected against ``Content-Length`` where the server
-    provides it, and the partial file is removed either way — so a failed
+    provides it (and sent the file as it is: a compressed response counts the
+    compressed bytes), and the partial file is removed either way — so a failed
     download leaves nothing behind that a later run would treat as done.
 
     Args:
@@ -63,6 +64,8 @@ def stream_download(
                         handle.write(chunk)
 
             expected = response.headers.get("Content-Length")
+            if response.headers.get("Content-Encoding"):
+                expected = None
             if expected is not None and part_path.stat().st_size != int(expected):
                 raise requests.RequestException(
                     f"Incomplete download: got {part_path.stat().st_size} of {expected} bytes"

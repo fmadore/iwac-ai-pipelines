@@ -41,10 +41,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.checkpoint import JsonCheckpoint, fingerprint  # noqa: E402
 from common.console_utils import count_table, standard_progress  # noqa: E402
 from common.iwac_config import (  # noqa: E402
+    AUTHORITY_ITEM_SET_ID,
     AUTHORITY_RECORD_TYPE_ITEM_ID,
     IWAC_NER_MODEL_PROPERTY_ID,
     item_api_url,
     model_annotation_value,
+    require_property_ids,
     resolve_property_ids,
 )
 from common.log_redaction import configure_logging  # noqa: E402
@@ -91,7 +93,7 @@ def approved(path: Path) -> List[Dict[str, str]]:
 def name_index(client: OmekaClient) -> Dict[str, List[int]]:
     """Every folded title and alternative in the authority sets and set 12826."""
     index: Dict[str, List[int]] = {}
-    set_ids = sorted({k.item_set_id for k in KINDS.values()} | {UNSORTED_SET_ID, 267})
+    set_ids = sorted({k.item_set_id for k in KINDS.values()} | {UNSORTED_SET_ID, AUTHORITY_ITEM_SET_ID})
     for set_id in set_ids:
         with console.status(f"Reading names in set {set_id}…"):
             for item in client.iter_items(set_id):
@@ -155,7 +157,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     guard = WriteGuard.from_args(args, default_backup_dir=args.run / "backups")
     client = OmekaClient.from_env()
-    props = {term: client.get_property_id(term) for term in TERMS}
+    props = require_property_ids(client, TERMS)
     props[DESCRIPTION_MODEL_TERM] = resolve_property_ids(client, [DESCRIPTION_MODEL_TERM])[DESCRIPTION_MODEL_TERM]
     description_annotation = model_annotation_value(client.base_url, REVIEWER_MODEL_KEY,
                                                     props[DESCRIPTION_MODEL_TERM], DESCRIPTION_MODEL_LABEL)

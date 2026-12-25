@@ -74,6 +74,7 @@ from sentiment_core import (  # noqa: E402
     PANEL_REASONING_EFFECTIVE,
     RESULT_FIELD_SUFFIXES,
     load_system_prompt,
+    panel_reasoning,
     prompt_fingerprint,
 )
 from sentiment_cache import SentimentCache  # noqa: E402
@@ -85,20 +86,29 @@ CACHE_FILE_NAME = "sentiment_v2.jsonl"
 
 
 def expected_identity(member_key: str) -> Dict[str, str]:
-    """What a cache record for this member must carry to be found by ``01``.
+    """What an offline record for this member says about itself.
 
-    Read from the same places ``01`` reads them, rather than restated here: the
-    registry for the model id, :data:`PANEL_REASONING_EFFECTIVE` for the depth
-    actually requested of this model, and the prompt file for the fingerprint.
-    A copy would be free to drift, and drift here means silently re-annotating a
-    corpus that is already annotated.
+    Read from the same places the offline runner reads them, rather than
+    restated here: the registry for the model id, :func:`panel_reasoning` for
+    the depth it asks for, and the prompt file for the fingerprint.
     """
     member = PANEL[member_key]
     return {
         "model_id": get_model_option(member.registry_key).model,
-        "reasoning": PANEL_REASONING_EFFECTIVE[member_key],
+        "reasoning": panel_reasoning(member_key)["reasoning_effort"],
         "prompt": prompt_fingerprint(load_system_prompt()),
     }
+
+
+def cache_identity(member_key: str) -> Dict[str, str]:
+    """What the cache record must carry to be found by ``01``.
+
+    The same, except that ``01`` files its answers under
+    :data:`PANEL_REASONING_EFFECTIVE`, which explains in words how a model
+    without a medium level was asked. Drift here means silently re-annotating
+    a corpus that is already annotated.
+    """
+    return {**expected_identity(member_key), "reasoning": PANEL_REASONING_EFFECTIVE[member_key]}
 
 
 from common.instrument import record_identity
@@ -193,6 +203,7 @@ def main() -> int:
         return 2
 
     expected = expected_identity(args.model)
+    filed_as = cache_identity(args.model)
     records = read_offline(source)
     if not records:
         console.print("[red]✗[/] No records read.")
@@ -236,7 +247,7 @@ def main() -> int:
 
     already = sum(
         1 for record in importable
-        if cache.has(record["item_id"], args.model, **expected, **same_text(record))
+        if cache.has(record["item_id"], args.model, **filed_as, **same_text(record))
     )
     to_write = len(importable) - already
 
@@ -271,13 +282,13 @@ def main() -> int:
     written = 0
     with cache:
         for record in importable:
-            if cache.has(record["item_id"], args.model, **expected, **same_text(record)):
+            if cache.has(record["item_id"], args.model, **filed_as, **same_text(record)):
                 continue
             cache.put(
                 record["item_id"],
                 args.model,
                 clean_result(record.get("result") or {}),
-                **expected,
+                **filed_as,
                 # The hash of the text the cluster read: 01 compares it with
                 # the item's current text before reusing this answer.
                 source_sha256=record.get("source_sha256") or "",

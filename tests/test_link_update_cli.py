@@ -72,6 +72,27 @@ def test_newest_main_csv_is_found_and_diagnostics_are_not(tmp_path):
     assert find_latest_reconciled_csv(tmp_path / "absent") is None
 
 
+@pytest.mark.parametrize("suffix", ["_checked", "_checked_sample"])
+def test_a_file_checked_against_its_articles_must_be_named(tmp_path, reconciled, client, suffix):
+    """Taking the unchecked file would write the very links 02b rejected."""
+    checked = reconciled.with_name(f"{reconciled.stem}{suffix}.csv")
+    _write_csv(checked, ["o:id", "Subject AI Reconciled ID", "Spatial AI Reconciled ID"], [
+        {"o:id": "1", "Subject AI Reconciled ID": "", "Spatial AI Reconciled ID": "7"},
+    ])
+    out = io.StringIO()
+    status = run_link_update(
+        _args(tmp_path, "--yes", "--model", MODEL_KEY), output_dir=tmp_path, banner="b", backup_label="test",
+        console=Console(file=out, width=400),
+    )
+    assert status == 1
+    client.update_item.assert_not_called()
+    assert str(checked) in out.getvalue() and str(reconciled) in out.getvalue()
+
+    assert _run(tmp_path, "--yes", "--model", MODEL_KEY, "--input", str(checked)) == 0
+    (_, payload), _ = client.update_item.call_args
+    assert not payload["dcterms:subject"]
+
+
 def test_a_csv_that_names_no_items_is_refused(tmp_path):
     headerless = tmp_path / "empty.csv"
     headerless.write_text("", encoding="utf-8")
@@ -91,6 +112,15 @@ def test_new_item_mapping_is_case_folded_and_skips_incomplete_rows(tmp_path):
     assert load_newly_created_mapping(str(path)) == {"zakat": "900"}
     assert load_newly_created_mapping(None) == {}
     assert load_newly_created_mapping(str(tmp_path / "absent.csv")) == {}
+
+
+def test_files_saved_from_excel_are_read_like_any_other(tmp_path, reconciled):
+    """Excel puts a byte-order mark before the first header, here the column that names the item."""
+    reconciled.write_text(reconciled.read_text(encoding="utf-8"), encoding="utf-8-sig")
+    assert [row["o:id"] for row in read_reconciled_rows(reconciled)] == ["1", "2"]
+    created = tmp_path / "newly_created_items_subject.csv"
+    created.write_text("term,o:id\nZakat,900\n", encoding="utf-8-sig")
+    assert load_newly_created_mapping(str(created)) == {"zakat": "900"}
 
 
 def test_dry_run_reads_but_never_writes_or_backs_up(tmp_path, reconciled, client):
@@ -116,6 +146,16 @@ def test_declined_confirmation_and_missing_input_both_fail_without_writing(tmp_p
     monkeypatch.setattr("builtins.input", lambda *_: "no")
     assert _run(tmp_path, "--model", MODEL_KEY) == 1
     assert _run(tmp_path, "--yes", "--model", MODEL_KEY, "--input", str(tmp_path / "absent.csv")) == 1
+    client.update_item.assert_not_called()
+
+
+def test_no_answer_about_the_model_writes_nothing(tmp_path, reconciled, client, monkeypatch):
+    """No checkpoint names the model and nobody is there to ask, --yes or not."""
+    def closed(*_):
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", closed)
+    assert _run(tmp_path, "--yes") == 1
     client.update_item.assert_not_called()
 
 

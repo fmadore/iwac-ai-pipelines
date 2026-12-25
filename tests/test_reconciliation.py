@@ -4,6 +4,7 @@ import csv
 
 import pytest
 
+from common import reconciliation
 from common.reconciliation import (
     Redirect,
     build_authority_dict,
@@ -43,6 +44,13 @@ def test_spelling_variants_are_candidates(a, b):
 ])
 def test_different_words_stay_at_zero(a, b):
     assert calculate_similarity(a, b) == 0.0
+
+
+def test_pairs_ruled_out_by_their_lengths_compare_no_characters(monkeypatch):
+    """A run compares millions of pairs; comparing every word of each took an hour."""
+    monkeypatch.setattr(reconciliation, "SequenceMatcher", None)
+    assert calculate_similarity("Bamako", "Conseil supérieur islamique du Mali") == 0.0
+    assert calculate_similarity("Conseil supérieur islamique", "Tijaniya") == 0.0
 
 
 def test_exact_match_scores_one():

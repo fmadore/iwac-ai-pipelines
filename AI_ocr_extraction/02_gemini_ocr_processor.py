@@ -15,9 +15,12 @@ Usage:
     python 02_gemini_ocr_processor.py
     python 02_gemini_ocr_processor.py --model gemini-4-carbon --rpm 5
     python 02_gemini_ocr_processor.py --model claude-sonnet-5-5
+    python 02_gemini_ocr_processor.py --force    # redo PDFs that are already done
 
 Requirements:
-    - Environment variable: GEMINI_API_KEY, or ANTHROPIC_API_KEY for Claude
+    - Environment variable: GEMINI_API_KEY, or ANTHROPIC_API_KEY for Claude.
+      GOOGLE_GENAI_USE_VERTEXAI=1 with GOOGLE_CLOUD_PROJECT runs Gemini on
+      Vertex AI instead; MISTRAL_API_KEY for --recitation-fallback mistral
     - PDF files in the PDF/ directory
     - OCR system prompt in ocr_system_prompt.md
 
@@ -50,14 +53,20 @@ from rich.panel import Panel
 console = Console()
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from common.console_utils import count_table, key_value_table, print_file_table, standard_progress
+from common.console_utils import (
+    count_table,
+    key_value_table,
+    print_file_table,
+    standard_progress,
+    stop_panel,
+)
 from common.claude_page_processor import ClaudePageProcessor, build_claude_client, claude_request_config
-from common.gemini_page_processor import GeminiPageProcessor, PagePolicy, process_pdf_batch
+from common.gemini_page_processor import GeminiPageProcessor, PageFallback, PagePolicy, process_pdf_batch
 from common.gemini_utils import build_generation_config, build_gemini_client, get_thinking_level, use_vertex_ai
 from common.llm_provider import DOCUMENT_MODELS, LLMConfig, get_model_option, summary_from_option
 from common.llm_registry import PROVIDER_ANTHROPIC
 from common.mistral_ocr import MISTRAL_OCR_MODEL, MistralOcrClient
-from common.rate_limiter import RateLimiter
+from common.rate_limiter import QuotaExhaustedError, RateLimiter
 from common.log_redaction import configure_logging
 
 script_dir = Path(__file__).resolve().parent
@@ -104,33 +113,34 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--recitation-fallback", choices=["none", "mistral"], default="none",
-        help="Fallback OCR engine for Gemini RECITATION-blocked pages (default: none)",
+        help="Fallback OCR engine for Gemini RECITATION-blocked pages (default: none). "
+             "A document with such a page is kept in OCR_Results/partial/, not uploaded.",
+    )
+    parser.add_argument(
+        "--force", action="store_true",
+        help="Read PDFs again even when their text is already complete under the same settings",
     )
     return parser.parse_args()
 
 
-def build_mistral_recitation_fallback(api_key: str, logger: logging.Logger):
-    """Return an ``on_blocked`` callback that recovers a RECITATION page via Mistral OCR."""
+def build_mistral_recitation_fallback(api_key: str, logger: logging.Logger) -> PageFallback:
+    """Mistral OCR as the reader of the pages Gemini blocks with RECITATION."""
     mistral_client = MistralOcrClient(api_key, logger=logger)
 
-    def _recover(page_content, page_num: int):
-        inline = getattr(page_content, "inline_data", None)
-        page_bytes = getattr(inline, "data", None)
-        if not page_bytes:
-            logger.warning("Page %d: no inline PDF bytes available for Mistral fallback", page_num)
-            return None
+    def read_page(page_bytes: bytes, page_num: int):
         try:
             text = mistral_client.process_page_bytes(page_bytes, name=f"page_{page_num}.pdf")
+        except QuotaExhaustedError:  # a rerouted model too: neither is this page's failure
+            raise
         except Exception as exc:
             logger.error("Page %d: Mistral RECITATION fallback failed: %s", page_num, exc)
             return None
         if text:
             console.print(f"  [green]✓ Page {page_num} recovered[/] via {MISTRAL_OCR_MODEL}")
             logger.info("Page %d: RECITATION recovered via %s (%d chars)", page_num, MISTRAL_OCR_MODEL, len(text))
-            return text
-        return None
+        return text or None
 
-    return _recover
+    return PageFallback(model=MISTRAL_OCR_MODEL, read_page=read_page)
 
 
 def main() -> int:
@@ -168,13 +178,13 @@ def main() -> int:
         f"[green]✓[/] {'Vertex AI project' if vertex else 'API Key'} loaded successfully"
     )
 
-    on_blocked = None
+    fallback = None
     if not is_claude and args.recitation_fallback == "mistral":
         mistral_key = os.getenv("MISTRAL_API_KEY")
         if not mistral_key:
             console.print("[red]✗[/] MISTRAL_API_KEY required for --recitation-fallback mistral!")
             return 1
-        on_blocked = build_mistral_recitation_fallback(mistral_key, logging.getLogger(__name__))
+        fallback = build_mistral_recitation_fallback(mistral_key, logging.getLogger(__name__))
 
     # OCR runs at the model's default temperature: Google recommends sending none
     # for Gemini 3, because a lowered one can make the model loop — on a page scan
@@ -205,8 +215,8 @@ def main() -> int:
     if vertex:
         loc = os.getenv("GOOGLE_CLOUD_LOCATION", "global").strip() or "global"
         config_rows.insert(1, ("Route", f"Vertex AI ({api_key} / {loc})"))
-    if on_blocked is not None:
-        config_rows.append(("RECITATION Fallback", MISTRAL_OCR_MODEL))
+    if fallback is not None:
+        config_rows.append(("RECITATION Fallback", f"{fallback.model} (text kept in partial/)"))
     console.print(key_value_table(config_rows))
 
     pdf_dir = args.pdf_dir or (script_dir / "PDF")
@@ -246,7 +256,7 @@ def main() -> int:
             PagePolicy(
                 user_prompt=OCR_USER_PROMPT,
                 media_resolution=OCR_MEDIA_RESOLUTION,
-                on_blocked=on_blocked,
+                fallback=fallback,
             ),
             **common_kwargs,
         )
@@ -256,35 +266,32 @@ def main() -> int:
     console.rule("[bold cyan]📄 Processing PDFs[/]")
 
     with standard_progress(console) as progress:
-        batch = process_pdf_batch(processor, pdf_files, output_dir, console=console, progress=progress)
+        batch = process_pdf_batch(
+            processor, pdf_files, output_dir, console=console, progress=progress, force=args.force
+        )
 
-    if batch.quota_exhausted:
-        console.print(Panel(
-            "[red bold]API quota exhausted — stopping all processing.[/]\n"
-            "Partial results (if any) have been saved.\n"
-            "Wait for your quota to reset or upgrade your plan.",
-            title="Quota Exhausted",
-            border_style="red",
-        ))
+    if batch.stop_error is not None:
+        console.print(stop_panel(batch.stop_error))
 
-    success_rate = (batch.processed / len(pdf_files) * 100) if pdf_files else 0
+    done = batch.processed + batch.skipped
     console.print()
     console.print(count_table([
         ("Total PDFs", str(len(pdf_files))),
         ("[green]Successful[/]", f"[green]{batch.processed}[/]"),
+        ("Already done, skipped", str(batch.skipped) if batch.skipped else None),
         ("[red]Failed[/]", f"[red]{batch.failed}[/]"),
         ("Total Size", f"{batch.total_size_mb:.2f} MB"),
         ("Processing Time", f"{batch.elapsed_seconds / 60:.1f} minutes"),
-        ("Success Rate", f"{success_rate:.1f}%"),
+        ("Success Rate", f"{done / len(pdf_files) * 100:.1f}%"),
     ], title="📈 Processing Summary"))
 
     logging.info(
-        "Processing complete. %d/%d PDFs processed successfully in %.1f minutes",
-        batch.processed, len(pdf_files), batch.elapsed_seconds / 60,
+        "Processing complete. %d/%d PDFs processed successfully in %.1f minutes (%d already done)",
+        batch.processed, len(pdf_files), batch.elapsed_seconds / 60, batch.skipped,
     )
 
     console.print(Panel(
-        f"[green]✓[/] Processed {batch.processed}/{len(pdf_files)} PDFs successfully",
+        f"[green]✓[/] {done}/{len(pdf_files)} PDFs have a complete text",
         title="✨ OCR Complete",
         border_style="green",
     ))

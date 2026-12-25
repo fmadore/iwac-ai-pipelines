@@ -4,7 +4,7 @@ What is known to be unfinished, and what closes each item. Remove an entry when
 it is done and record what happened in [CHANGELOG.md](../CHANGELOG.md); add one
 whenever a change stops short of where it should end.
 
-Last reviewed 2026-12-09.
+Last reviewed 2026-12-25.
 
 ## Models from Kalamu: compare, then promote
 
@@ -26,7 +26,12 @@ compared on real material and placed
   3.1 Pro on a sample of hard pages before a bulk OCR or HTR run on it.
 - **Voxtral Small Transcribe 3** is `02b`'s default and in preview; compare it
   with Gemini Transcribe 1 on the Hausa and French recordings before a bulk
-  run.
+  run, or compare Voxtral 3.1 instead: it entered public preview on 2026-12-21
+  at the same price. Two things to see on the first files: `02b` stops when an
+  answer names another model than the one asked for, which no Voxtral 3 answer
+  has gone through yet; and Mistral gives no length limit for Small 3 (60
+  minutes for Mini 3), so check that a recording over an hour is transcribed to
+  its end.
 
 ## GPT-6.2: probe, then authority items
 
@@ -39,14 +44,80 @@ unmeasured.) Closes when:
 1. **Probe each live.** GPT-6.2 Sol and Astra with one request per effort
    level, `none` included to confirm the 400. Correct the registry where the
    answer differs.
-2. **Create their authority items** (class 244, template 3, item set 267) and
+2. **Probe the other models that have no `none`**
+   ([issue #30](https://github.com/fmadore/iwac-ai-pipelines/issues/30)):
+   GPT-6.1 Sol, and on Mistral Large 4, GLM 5.3, GLM 5.3 Flash and DeepSeek
+   V4.1 Flash. Since 2026-12-25 a request for `none` or `minimal` is sent as
+   `low`, the lowest level the registry declares for each; no live call has
+   confirmed it.
+3. **Create their authority items** (class 244, template 3, item set 267) and
    add them to `AI_MODEL_ITEMS`, if either joins a stamping tier.
-3. **Argon's item 217962** is in `RETIRED_AI_MODEL_ITEM_IDS`. Decide whether
+4. **Argon's item 217962** is in `RETIRED_AI_MODEL_ITEM_IDS`. Decide whether
    the Omeka record should say so (Google answers the id with Carbon from
    2026-12-15).
 
 GPT-6.2 has no `flex` tier, nor will later OpenAI models:
 `AI_summary/02 --service-tier flex` works only while it pins an earlier model.
+
+## Mistral OCR tables: confirm live, then find the texts that lost one
+
+OCR 4 returns a table beside the page and leaves only its name in the text, as
+`tbl-0.html`. Until 2026-12-25 both OCR readers kept that name and dropped the
+table. The fix follows Mistral's documentation; no live page has gone through
+it. Closes when:
+
+1. **One page with a table** has been read and its rows are in the `.txt`.
+2. **Uploaded texts have been searched.** No public text names such a file, but
+   private ones can only be seen with the API key. This counts them, and reads
+   only:
+
+   ```bash
+   python -c "from common.omeka_client import OmekaClient; print(OmekaClient.from_env().count_items(**{'property[0][property]': 91, 'property[0][type]': 'in', 'property[0][text]': 'tbl-'}))"
+   ```
+3. **The documents concerned have been read again.** For newspapers, those whose
+   `AI_ocr_extraction/OCR_Results/*.txt` contain `tbl-`; the script redoes them
+   by itself, because its text rules have a new version. For publications,
+   those whose `OCR_Results/<id>.json` has a `sidecar_version` below 3 and a
+   page with a non-empty `tables`: `02_mistral_blocks_processor.py --item-id
+   <id> --force`.
+
+## OCR texts that Mistral partly read
+
+From 2026-12-11 to 2026-12-25, `AI_ocr_extraction/02_gemini_ocr_processor.py
+--recitation-fallback mistral` left no trace of the pages Mistral read. Such a
+document counts as complete and as Gemini's, so a re-run skips it and step 03
+names the wrong model. Only `AI_ocr_extraction/log/ocr_gemini_pdf.log` tells:
+each of those pages is a line with `RECITATION recovered via`, and the next
+`PDF <name>:` line after it names the document. Closes when the log has no such
+line, or when each of those documents has been read again by one model
+(`--force`) and uploaded again if it already was.
+
+## Mistral Small answers that contradict themselves
+
+Of the 412 articles Mistral Small marked *Non abordé*, 158 also carry a
+subjectivité, and 13 of those a polarité, which the prompt rules out. No other
+panel member did this. Since 2026-12-25 the schema rejects such an answer and
+the model is asked again; the published ones are unchanged. Closes when this
+finds none in the updated dataset (it needs `pandas`, `pyarrow` and
+`huggingface_hub`):
+
+```python
+import pandas as pd
+articles = pd.read_parquet("hf://datasets/fmadore/islam-west-africa-collection/articles/train-00000-of-00001.parquet")
+p = "mistral_small_2603_"
+absent = articles[articles[p + "centralite_islam_musulmans"] == "Non abordé"]
+wrong = absent[(absent[p + "subjectivite_score"] != "") | (absent[p + "polarite"] != "Non applicable")]
+wrong["o:id"].to_csv("ids.txt", index=False, header=False)
+print(len(wrong), "of", len(absent))
+```
+
+The first command asks the model again, keeps its answers in the cache and
+counts the records that would change; the second writes those same answers:
+
+```bash
+python AI_sentiment_analysis/01_sentiment_analysis.py --item-ids @ids.txt --models mistral_small_2603 --force-reanalyze --dry-run
+python AI_sentiment_analysis/01_sentiment_analysis.py --item-ids @ids.txt --models mistral_small_2603 --rewrite
+```
 
 ## Cache routing keys: confirm on a live run
 
@@ -155,10 +226,6 @@ articles on 2026-10-23. Left:
   batch requests at half price. The Haiku sentiment pass (16,617 articles) and
   bulk NER would qualify; the cost is a submit/poll/collect step in place of
   the thread pool, and checkpoints keyed by request ID.
-- **Page processor retries.** A transient error on the inline request
-  (429/500/503) is not retried inline: the page goes straight to a Files API
-  upload, which does retry. Retrying inline first would save an upload per
-  overloaded page.
 - **Upload ledger for the other write steps.** `AI_summary/03` no longer
   overwrites a summary a curator corrected in Omeka (`UploadLedger` in
   `common/omeka_text_updater.py`). The OCR, OCR-correction, publication, audio
@@ -170,9 +237,9 @@ articles on 2026-10-23. Left:
   summary, NER and reference-indexing menus on 2026-10-06 because nothing in
   Omeka names them. Create the items and add them to `AI_MODEL_ITEMS` if either
   should return; the guard test then allows it.
-- **Voxtral provenance.** `voxtral-mini-2602` has no authority item, so its
-  transcripts can only be uploaded with `--no-model-annotation`. Create one if
-  Voxtral output is to carry `iwac:transcriptionModel`.
+- **Voxtral Mini 2602 provenance.** The two Voxtral 3 models have authority
+  items (217972, 217973); `voxtral-mini-2602` has none, so its transcripts can
+  only be uploaded with `--no-model-annotation`. Create one if it is still used.
 
 ## Before the paper's release
 
@@ -184,8 +251,9 @@ articles on 2026-10-23. Left:
 
 ## Test coverage owed
 
-Line coverage of `common/` is 84% (`pytest --cov=common` with `pytest-cov`).
-`ffmpeg_utils.py` sits well below it (30%) because discovery, probing,
-conversion and splitting all run ffmpeg. Closes when it has a test with the
-external call faked, as `tests/test_gemini_page_processor.py` does for Gemini
-and `tests/test_mistral_ocr.py` for the Mistral OCR request.
+Line coverage of `common/` is 88% (`pytest --cov=common` with `pytest-cov`).
+`ffmpeg_utils.py` is the lowest at 59%: splitting and probing are tested, where
+ffmpeg is installed; finding ffmpeg and converting a video are not. Closes when
+those two have a test with the external call faked, as
+`tests/test_gemini_page_processor.py` does for Gemini and
+`tests/test_mistral_ocr.py` for the Mistral OCR request.

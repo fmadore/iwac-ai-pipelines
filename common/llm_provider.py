@@ -12,8 +12,9 @@ import os
 import logging
 import re
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Type, TypeVar
+from typing import Any, Dict, Iterator, List, Optional, Type, TypeVar
 
 from dotenv import load_dotenv
 
@@ -54,8 +55,8 @@ try:  # pragma: no cover - optional dependency
 except Exception:  # pragma: no cover - import guard
     anthropic = None  # type: ignore
 
-# The converter ``chat.parse()`` applies on the way out, so the reasoning path
-# below sends the same schema the non-reasoning path does.
+# The converter ``chat.parse()`` applies on the way out: the Mistral adapter
+# sends that schema and reads the answer itself.
 try:  # pragma: no cover - optional dependency
     from mistralai.extra import response_format_from_pydantic_model  # type: ignore
 except Exception:  # pragma: no cover - import guard
@@ -71,6 +72,7 @@ load_dotenv()
 
 LOGGER = logging.getLogger(__name__)
 
+from common.rate_limiter import QuotaExhaustedError, is_mistral_quota_exhausted, is_quota_exhausted
 from common.retry import PermanentError
 from common.llm_registry import (  # noqa: F401  (compatibility re-exports)
     check_served_model,
@@ -259,8 +261,14 @@ def _finish_reason(value: Any) -> str:
 
 
 def _raise_if_truncated(route: str, model: str, reason: Any) -> None:
-    """Raise when the answer is incomplete: cut off, or stopped by a filter."""
+    """Raise when the answer is incomplete: cut off, stopped by a filter, or failed.
+
+    ``error`` is how Mistral and OpenRouter report a generation that broke
+    partway. It is the one worth asking again, so it is an ordinary error.
+    """
     name = _finish_reason(reason)
+    if name == "error":
+        raise RuntimeError(f"{route} ({model}) failed before finishing its answer")
     if name in _FILTERED_FINISH_REASONS:
         raise BlockedOutputError(route, model, name)
     if name in _TRUNCATED_FINISH_REASONS:
@@ -284,6 +292,10 @@ def prompt_cache_key(system_prompt: str) -> str:
 class BaseLLMClient:
     """Minimal interface implemented by provider-specific clients."""
 
+    #: How this provider's SDK says that no request will pass until a quota
+    #: resets or an account is topped up.
+    _is_exhausted = staticmethod(is_quota_exhausted)
+
     def __init__(self, option: ModelOption, config: Optional[LLMConfig] = None) -> None:
         self.option = option
         #: What this client has consumed so far — see :class:`UsageTotals`.
@@ -300,6 +312,23 @@ class BaseLLMClient:
         if not config:
             return self.config
         return config.merged_over(self.config)
+
+    @contextmanager
+    def _quota_stop(self) -> Iterator[None]:
+        """Raise an exhausted quota or balance as ``QuotaExhaustedError``.
+
+        Every request an adapter sends goes out inside this. A pipeline stops on
+        that class and on no other: the SDK's own exception looks like one
+        failed item, so the loop went on to ask the dead account for the rest.
+        """
+        try:
+            yield
+        except QuotaExhaustedError:
+            raise
+        except Exception as exc:
+            if self._is_exhausted(exc):
+                raise QuotaExhaustedError(f"{self.option.label}: {exc}") from exc
+            raise
 
     def generate(self, system_prompt: str, user_prompt: str, *, config: Optional[LLMConfig] = None) -> str:
         """Generate content with optional per-request config override.
@@ -385,9 +414,43 @@ class OpenAIResponsesClient(BaseLLMClient):
         )
 
     def _check_complete(self, response: Any) -> None:
-        if getattr(response, "status", None) == "incomplete":
+        """Only a finished answer passes, whether or not OpenAI says what stopped it."""
+        status = getattr(response, "status", None)
+        if status == "incomplete":
             reason = _attr(response, "incomplete_details", "reason") or "incomplete"
             _raise_if_truncated("OpenAI", self.option.model, reason)
+            raise TruncatedOutputError("OpenAI", self.option.model, reason)
+        if status in ("failed", "cancelled"):
+            detail = _attr(response, "error", "message") or "no reason given"
+            raise RuntimeError(f"OpenAI ({self.option.model}) {status}: {detail}")
+
+    @staticmethod
+    def _answer_text(response: Any) -> str:
+        """The answer, without the ``commentary`` a model may send before it.
+
+        The SDK's ``output_text`` joins every message of the response, so a
+        remark about the work would be saved as part of the item's text.
+        """
+        return "".join(
+            getattr(content, "text", None) or ""
+            for item in getattr(response, "output", None) or []
+            if getattr(item, "type", None) == "message"
+            and getattr(item, "phase", None) in (None, "final_answer")
+            for content in getattr(item, "content", None) or []
+            if getattr(content, "type", None) == "output_text"
+        ).strip()
+
+    def _reasoning_kwargs(self, effective_config: LLMConfig) -> Dict[str, Any]:
+        """``reasoning`` at a depth this model accepts; absent when there is none to send."""
+        requested = effective_config.reasoning_effort
+        effort = resolve_reasoning_effort(self.option, requested)
+        if effort != requested:
+            LOGGER.debug(
+                "%s does not accept reasoning effort %r (accepts %s); using %r",
+                self.option.model, requested,
+                ", ".join(self.option.supported_reasoning_efforts), effort,
+            )
+        return {"reasoning": {"effort": effort}} if effort else {}
 
     def _raise_if_refused(self, response: Any) -> None:
         """A refusal comes back as HTTP 200 with a ``refusal`` part and no text."""
@@ -423,33 +486,35 @@ class OpenAIResponsesClient(BaseLLMClient):
 
     def generate(self, system_prompt: str, user_prompt: str, *, config: Optional[LLMConfig] = None) -> str:
         effective_config = self._get_effective_config(config)
-
-        # Use configured values or model defaults
-        reasoning_effort = effective_config.reasoning_effort
-        text_verbosity = effective_config.text_verbosity
-
-        LOGGER.debug(
-            f"OpenAI request with reasoning_effort={reasoning_effort}, text_verbosity={text_verbosity}"
+        response = self._create(
+            system_prompt, user_prompt, effective_config,
+            text={"verbosity": effective_config.text_verbosity},
         )
-
-        response = self._client.responses.create(
-            model=self.option.model,
-            input=self._cached_input(system_prompt, user_prompt),
-            prompt_cache_options={"mode": "explicit"},
-            prompt_cache_key=prompt_cache_key(system_prompt),
-            text={"verbosity": text_verbosity},
-            reasoning={"effort": reasoning_effort},
-            store=bool(effective_config.store),
-            **self._tier_kwargs(effective_config),
-        )
-        self._record_usage(response)
-        self._check_complete(response)
-        # ``output_text`` is the SDK's join of every text part of the response;
-        # reasoning items carry none, so nothing else needs walking.
-        text = (getattr(response, "output_text", None) or "").strip()
+        text = self._answer_text(response)
         if not text:
             self._raise_if_refused(response)
         return text
+
+    def _create(
+        self, system_prompt: str, user_prompt: str, effective_config: LLMConfig, *, text: Dict[str, Any],
+    ) -> Any:
+        """Send one request and return the response once it is known to be whole."""
+        LOGGER.debug("OpenAI request model=%s effort=%s verbosity=%s", self.option.model,
+                     effective_config.reasoning_effort, effective_config.text_verbosity)
+        with self._quota_stop():
+            response = self._client.responses.create(
+                model=self.option.model,
+                input=self._cached_input(system_prompt, user_prompt),
+                prompt_cache_options={"mode": "explicit"},
+                prompt_cache_key=prompt_cache_key(system_prompt),
+                text=text,
+                store=bool(effective_config.store),
+                **self._reasoning_kwargs(effective_config),
+                **self._tier_kwargs(effective_config),
+            )
+        self._record_usage(response)
+        self._check_complete(response)
+        return response
 
     def generate_structured(
         self,
@@ -461,46 +526,34 @@ class OpenAIResponsesClient(BaseLLMClient):
     ) -> T:
         """Generate structured output using OpenAI's native JSON schema support.
 
-        Delegates to ``responses.parse(text_format=...)`` rather than building the
-        JSON schema by hand. That matters: OpenAI's ``strict`` mode requires
-        ``additionalProperties: false`` on every object and *every* property listed
-        in ``required``, and ``model_json_schema()`` emits neither — it omits any
-        field with a default from ``required``. Sending that raw schema with
-        ``strict: true`` is rejected by the API, which the callers' retry loops then
-        swallow as a generic failure. ``parse()`` runs the SDK's own
-        ``to_strict_json_schema()`` transform, so the schema is always valid.
+        The schema is the one ``responses.parse()`` would send, made by the SDK's
+        own ``to_strict_json_schema()``: ``strict`` mode wants
+        ``additionalProperties: false`` on every object and every property in
+        ``required``, and a plain ``model_json_schema()`` has neither. The answer
+        is not left to ``parse()``: it validates before returning, so one cut off
+        halfway came back as a ``ValidationError``, which every caller retries
+        and pays for again.
         """
         if BaseModel is None:
             raise RuntimeError("pydantic package is required for structured outputs")
 
         effective_config = self._get_effective_config(config)
-        reasoning_effort = effective_config.reasoning_effort
-        text_verbosity = effective_config.text_verbosity
-
-        LOGGER.debug(
-            f"OpenAI structured request with schema={response_schema.__name__}, "
-            f"reasoning_effort={reasoning_effort}"
+        response = self._create(
+            system_prompt, user_prompt, effective_config,
+            text={
+                "verbosity": effective_config.text_verbosity,
+                # The Responses API takes the chat-completions fields one level up.
+                "format": {
+                    "type": "json_schema",
+                    **_response_format_param(response_schema)["json_schema"],
+                },
+            },
         )
+        text = self._answer_text(response)
+        if text:
+            return response_schema.model_validate_json(text)
 
-        response = self._client.responses.parse(
-            model=self.option.model,
-            input=self._cached_input(system_prompt, user_prompt),
-            prompt_cache_options={"mode": "explicit"},
-            prompt_cache_key=prompt_cache_key(system_prompt),
-            text_format=response_schema,
-            text={"verbosity": text_verbosity},
-            reasoning={"effort": reasoning_effort},
-            store=bool(effective_config.store),
-            **self._tier_kwargs(effective_config),
-        )
-        self._record_usage(response)
-        self._check_complete(response)
-
-        parsed = getattr(response, "output_parsed", None)
-        if parsed is not None:
-            return parsed
-
-        # A structured request can come back refused rather than parsed; surface
+        # A structured request can come back refused rather than answered; surface
         # the reason instead of a bare "no output".
         self._raise_if_refused(response)
 
@@ -511,7 +564,13 @@ class GeminiGenerateContentClient(BaseLLMClient):
         if genai is None:
             raise RuntimeError("google-genai package is not installed")
         super().__init__(option, config)
+        # Imported here: that module cannot be loaded without google-genai.
+        from common.gemini_utils import gemini_backend, use_vertex_ai
+
         api_key = os.getenv("GEMINI_API_KEY")
+        vertexai = use_vertex_ai()
+        if not vertexai and not api_key:
+            raise RuntimeError("GEMINI_API_KEY not set")
         http_options = (
             genai_types.HttpOptions(
                 timeout=max(1, int(self.config.request_timeout_seconds * 1000))
@@ -519,17 +578,9 @@ class GeminiGenerateContentClient(BaseLLMClient):
             if genai_types is not None and self.config.request_timeout_seconds is not None
             else None
         )
-        self._client = None
-        if os.getenv("GOOGLE_APPLICATION_CREDENTIALS") and os.path.exists(os.getenv("GOOGLE_APPLICATION_CREDENTIALS", "")):
-            try:
-                self._client = genai.Client(http_options=http_options)
-                LOGGER.info("Gemini client initialized via ADC.")
-            except Exception as exc:  # pragma: no cover - ADC fallback
-                LOGGER.warning("ADC init failed: %s; falling back to API key", exc)
-        if self._client is None:
-            if not api_key:
-                raise RuntimeError("GEMINI_API_KEY not set")
-            self._client = genai.Client(api_key=api_key, http_options=http_options)
+        self._client = genai.Client(
+            **gemini_backend(api_key, vertexai=vertexai), http_options=http_options
+        )
 
     def _build_generation_config(self, effective_config: LLMConfig) -> Any:
         """Build Gemini generation config with thinking support.
@@ -605,16 +656,22 @@ class GeminiGenerateContentClient(BaseLLMClient):
             # system prompt and temperature and produce plausible-but-wrong output.
             raise RuntimeError(f"Failed to build Gemini generation config: {exc}") from exc
 
-        response = self._client.models.generate_content(
-            model=self.option.model,
-            contents=user_prompt,
-            config=gen_config,
-        )
+        response = self._generate_content(user_prompt, gen_config)
+        text = getattr(response, "text", None)
+        return text.strip() if isinstance(text, str) else ""
+
+    def _generate_content(self, user_prompt: str, gen_config: Any) -> Any:
+        """Send one request and return the response once it is known to be whole."""
+        with self._quota_stop():
+            response = self._client.models.generate_content(
+                model=self.option.model,
+                contents=user_prompt,
+                config=gen_config,
+            )
         check_served_model(self.option.model, getattr(response, "model_version", None))
         self._record_usage(response)
         self._check_complete(response)
-        text = getattr(response, "text", None)
-        return text.strip() if isinstance(text, str) else ""
+        return response
 
     def _check_complete(self, response: Any) -> None:
         # Refused before the model wrote: no candidate, only the prompt's verdict.
@@ -672,15 +729,7 @@ class GeminiGenerateContentClient(BaseLLMClient):
         except Exception as exc:
             raise RuntimeError(f"Failed to configure Gemini structured output: {exc}") from exc
 
-        response = self._client.models.generate_content(
-            model=self.option.model,
-            contents=user_prompt,
-            config=gen_config,
-        )
-        check_served_model(self.option.model, getattr(response, "model_version", None))
-        self._record_usage(response)
-        self._check_complete(response)
-
+        response = self._generate_content(user_prompt, gen_config)
         text = getattr(response, "text", None)
         if not text:
             raise ValueError("No output received from Gemini structured response")
@@ -691,6 +740,8 @@ class GeminiGenerateContentClient(BaseLLMClient):
 
 class MistralClient(BaseLLMClient):
     """Mistral AI client using the mistralai SDK."""
+
+    _is_exhausted = staticmethod(is_mistral_quota_exhausted)
 
     def _resolve_reasoning_effort(self, effective_config: LLMConfig) -> Optional[str]:
         """Pick a ``reasoning_effort`` to send, or None to send none.
@@ -728,30 +779,36 @@ class MistralClient(BaseLLMClient):
         self._client = Mistral(api_key=api_key, timeout_ms=timeout_ms)
 
     def generate(self, system_prompt: str, user_prompt: str, *, config: Optional[LLMConfig] = None) -> str:
-        effective_config = self._get_effective_config(config)
-        temp = effective_config.temperature
-
-        LOGGER.debug(f"Mistral request with temperature={temp}")
-
-        effort = self._resolve_reasoning_effort(effective_config)
-        response = self._client.chat.complete(
-            model=self.option.model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            **({} if temp is None else {"temperature": temp}),
-            **({} if effort is None else {"reasoning_effort": effort}),
-            prompt_cache_key=prompt_cache_key(system_prompt),
-        )
-
-        self._record_usage(response)
-        self._check_complete(response)
+        response = self._complete(system_prompt, user_prompt, self._get_effective_config(config))
         if response.choices and len(response.choices) > 0:
             # Reasoning mode returns a chunk list, not a string; keep only the
             # answer text and drop the thinking chunk.
             return self._content_text(response.choices[0].message.content).strip()
         return ""
+
+    def _complete(
+        self, system_prompt: str, user_prompt: str, effective_config: LLMConfig, **extra: Any,
+    ) -> Any:
+        """Send one request and return the response once it is known to be whole."""
+        temp = effective_config.temperature
+        effort = self._resolve_reasoning_effort(effective_config)
+        LOGGER.debug("Mistral request model=%s temperature=%s reasoning_effort=%s",
+                     self.option.model, temp, effort)
+        with self._quota_stop():
+            response = self._client.chat.complete(
+                model=self.option.model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                **({} if temp is None else {"temperature": temp}),
+                **({} if effort is None else {"reasoning_effort": effort}),
+                prompt_cache_key=prompt_cache_key(system_prompt),
+                **extra,
+            )
+        self._record_usage(response)
+        self._check_complete(response)
+        return response
 
     def _record_usage(self, response: Any) -> None:
         # Mistral caches shared prefixes on its own and reports the hits here,
@@ -806,63 +863,23 @@ class MistralClient(BaseLLMClient):
     ) -> T:
         """Generate structured output using Mistral's native JSON schema support.
 
-        Two paths, because ``chat.parse()`` cannot read a reasoning response:
-        with reasoning enabled the SDK raises ``TypeError: Unexpected type for
-        message.content: <class 'list'>`` on the thinking/text chunk list. So
-        reasoning requests go through ``chat.complete()`` and are validated
-        here against the same schema.
+        The request ``chat.parse()`` would send, answered here instead: that
+        helper validates before returning, so a cut-off answer came back as a
+        JSON error that callers retry, and it cannot read the chunk list a
+        reasoning model returns.
         """
         if BaseModel is None:
             raise RuntimeError("pydantic package is required for structured outputs")
 
-        effective_config = self._get_effective_config(config)
-        temp = effective_config.temperature
-        effort = self._resolve_reasoning_effort(effective_config)
-        reasoning_on = effort is not None and effort != "none"
-
-        LOGGER.debug(
-            f"Mistral structured request with schema={response_schema.__name__}, "
-            f"temperature={temp}, reasoning_effort={effort}"
-        )
-
-        messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ]
-        common = {
-            **({} if temp is None else {"temperature": temp}),
-            **({} if effort is None else {"reasoning_effort": effort}),
-            "prompt_cache_key": prompt_cache_key(system_prompt),
-        }
-
-        if not reasoning_on:
-            response = self._client.chat.parse(
-                model=self.option.model,
-                messages=messages,
-                response_format=response_schema,
-                **common,
-            )
-            self._record_usage(response)
-            self._check_complete(response)
-            if response.choices:
-                parsed = response.choices[0].message.parsed
-                if parsed is not None:
-                    return parsed
-            raise ValueError("No output received from Mistral structured response")
-
-        response = self._client.chat.complete(
-            model=self.option.model,
-            messages=messages,
+        response = self._complete(
+            system_prompt, user_prompt, self._get_effective_config(config),
             response_format=_mistral_response_format(response_schema),
-            **common,
         )
-        self._record_usage(response)
-        self._check_complete(response)
         if not response.choices:
             raise ValueError("No output received from Mistral structured response")
         text = self._content_text(response.choices[0].message.content).strip()
         if not text:
-            raise ValueError("Mistral returned reasoning but no answer text")
+            raise ValueError("Mistral returned no answer text")
         return response_schema.model_validate_json(text)
 
 
@@ -941,13 +958,14 @@ class AnthropicClient(BaseLLMClient):
         return output_config
 
     def _create(self, system_prompt: str, user_prompt: str, output_config: Dict[str, Any]) -> Any:
-        response = self._client.messages.create(
-            model=self.option.model,
-            max_tokens=ANTHROPIC_MAX_TOKENS,
-            system=anthropic_cached_system(system_prompt),
-            messages=[{"role": "user", "content": user_prompt}],
-            **({"output_config": output_config} if output_config else {}),
-        )
+        with self._quota_stop():
+            response = self._client.messages.create(
+                model=self.option.model,
+                max_tokens=ANTHROPIC_MAX_TOKENS,
+                system=anthropic_cached_system(system_prompt),
+                messages=[{"role": "user", "content": user_prompt}],
+                **({"output_config": output_config} if output_config else {}),
+            )
         self._record_usage(response)
         self._check_complete(response)
         return response
@@ -1120,21 +1138,22 @@ class OpenRouterClient(BaseLLMClient):
         (``serving/probe_reasoning.py``).
         """
         temp = effective_config.temperature
-        return self._client.chat.completions.create(
-            model=self.option.model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            response_format=_response_format_param(response_schema),
-            **({} if temp is None else {"temperature": temp}),
-            # Sent explicitly because ``parse()`` sent it: this method replaced
-            # that call, and a backend keying on the field's presence should see
-            # no difference between the two.
-            stream=False,
-            extra_body=self._extra_body(effective_config),
-            extra_headers=self._request_headers(),
-        )
+        with self._quota_stop():
+            return self._client.chat.completions.create(
+                model=self.option.model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                response_format=_response_format_param(response_schema),
+                **({} if temp is None else {"temperature": temp}),
+                # Sent explicitly because ``parse()`` sent it: this method replaced
+                # that call, and a backend keying on the field's presence should see
+                # no difference between the two.
+                stream=False,
+                extra_body=self._extra_body(effective_config),
+                extra_headers=self._request_headers(),
+            )
 
     @staticmethod
     def _message_text(message: Any) -> str:
@@ -1184,16 +1203,17 @@ class OpenRouterClient(BaseLLMClient):
             effective_config.reasoning_effort,
         )
 
-        response = self._client.chat.completions.create(
-            model=self.option.model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            **({} if temp is None else {"temperature": temp}),
-            extra_body=self._extra_body(effective_config),
-            extra_headers=self._request_headers(),
-        )
+        with self._quota_stop():
+            response = self._client.chat.completions.create(
+                model=self.option.model,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                **({} if temp is None else {"temperature": temp}),
+                extra_body=self._extra_body(effective_config),
+                extra_headers=self._request_headers(),
+            )
         self._record_usage(response)
         return self._message_text(self._first_message(response)).strip()
 

@@ -31,6 +31,7 @@ from common.gemini_utils import (
     extract_text_from_response,
     upload_and_wait_active,
 )
+from common.console_utils import stop_panel
 from common.ffmpeg_utils import VIDEO_FORMATS, get_mime_type
 from common.prompt_loader import select_prompt_interactive
 from common.rate_limiter import RateLimiter, QuotaExhaustedError, is_quota_exhausted
@@ -338,11 +339,9 @@ class VideoProcessor:
                 else:
                     failed_processes += 1
 
-            except QuotaExhaustedError:
+            except QuotaExhaustedError as exc:
                 failed_processes += 1
-                console.print("\n[red bold]API quota exhausted — stopping all processing.[/]")
-                console.print("[red]Partial results (if any) have been saved.[/]")
-                console.print("[red]Wait for your quota to reset or upgrade your plan.[/]")
+                console.print(stop_panel(exc))
                 break
 
             except Exception as e:

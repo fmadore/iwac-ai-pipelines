@@ -106,7 +106,8 @@ def test_run_writes_every_row_flushed_and_resumes_without_repeating(tmp_path):
         assert [r["o:id"] for r in csv.DictReader(handle)] == ["1", "2", "3", "4"]
 
 
-def test_failed_rows_are_left_out_so_a_rerun_retries_them(tmp_path):
+def test_failed_rows_are_left_out_so_a_rerun_retries_them(tmp_path, monkeypatch):
+    monkeypatch.setattr("common.retry.time.sleep", lambda seconds: None)
     output = tmp_path / "items_enriched_x.csv"
     client = Mock()
     client.generate_structured.side_effect = RuntimeError("boom")

@@ -75,10 +75,10 @@ from common.gemini_utils import (  # noqa: E402
     extract_text_from_response,
 )
 from common.claude_page_processor import (  # noqa: E402
+    CLAUDE_CUT_OFF,
     build_claude_client,
     claude_document_block,
     claude_request_config,
-    is_credit_exhausted,
 )
 from common.rate_limiter import RateLimiter, QuotaExhaustedError, is_quota_exhausted  # noqa: E402
 from common.retry import PermanentError, retry_with_backoff  # noqa: E402
@@ -256,11 +256,11 @@ def generate_with_claude(client: "anthropic.Anthropic", model_name: str, page_by
             **request_config,
         )
     except anthropic.APIStatusError as e:
-        if is_credit_exhausted(e):
+        if is_quota_exhausted(e):
             raise QuotaExhaustedError(str(e)) from e
         logging.error(f"Generation error for page {page_num}: {e}")
         raise
-    if response.stop_reason in ("refusal", "max_tokens"):
+    if response.stop_reason in ("refusal", *CLAUDE_CUT_OFF):
         raise PermanentError(f"Claude stopped on page {page_num}: {response.stop_reason}")
     text = "".join(b.text for b in response.content if getattr(b, "type", None) == "text").strip()
     if not text:
@@ -275,7 +275,7 @@ def generate_with_claude(client: "anthropic.Anthropic", model_name: str, page_by
 # ------------------------------------------------------------------
 def process_magazine(model_step1: ModelOption, model_step2: ModelOption,
                     pdf_path: Path, output_dir: Path, magazine_id: str = None,
-                    rate_limiter: Optional[RateLimiter] = None):
+                    rate_limiter: Optional[RateLimiter] = None, force: bool = False):
     """
     Complete pipeline to process a magazine PDF using Gemini's native PDF understanding.
 
@@ -286,6 +286,7 @@ def process_magazine(model_step1: ModelOption, model_step2: ModelOption,
         output_dir: Output directory
         magazine_id: Magazine identifier (optional)
         rate_limiter: Shared RateLimiter (None = no throttling)
+        force: Discard pages cached by another run
     """
     # Determine magazine identifier
     if magazine_id is None:
@@ -385,6 +386,7 @@ def process_magazine(model_step1: ModelOption, model_step2: ModelOption,
             step1_model_label=model_step1.model,
             step2_model_label=model_step2.model,
             schema_note="JSON schema",
+            force=force,
         )
 
         logging.info(f"Pipeline complete for magazine {magazine_id}")
@@ -427,6 +429,10 @@ def main() -> int:
             help="Requests per minute limit (e.g. 5 for free tier). "
                  "Omit for no throttling (paid tiers).",
         )
+        parser.add_argument(
+            "--force", action="store_true",
+            help="Redo magazines that are already done, and discard pages cached by another run.",
+        )
         args = parser.parse_args()
 
         # Resolve the model profile: a CLI flag wins, otherwise ask interactively.
@@ -459,11 +465,14 @@ def main() -> int:
         return run_magazine_batch(
             lambda pdf_path, output_dir, magazine_id: process_magazine(
                 model_step1, model_step2, pdf_path, output_dir, magazine_id,
-                rate_limiter=rate_limiter,
+                rate_limiter=rate_limiter, force=args.force,
             ),
             script_dir=Path(__file__).resolve().parent,
             intro_panel=intro_panel,
             api_key_env=PROFILE_API_KEYS[profile],
+            step1_model=model_step1.model,
+            step2_model=model_step2,
+            force=args.force,
         )
 
     except KeyboardInterrupt:

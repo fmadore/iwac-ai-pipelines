@@ -1,13 +1,8 @@
 """
 Named Entity Recognition (NER) script for Omeka S metadata extraction.
 
-Supported models:
-  - gpt-6-luna: Fast, cost-effective OpenAI model (GPT-6 high-volume tier)
-  - gemini-3.8-flash: Fast, cost-effective Gemini model
-  - gemma-4: Google Gemma 4 31B — open-weights flagship, via Gemini API
-  - mistral-large: Mistral Large 3 flagship model
-  - ministral-14b: Ministral 3 14B cost-effective model
-  - claude-haiku-5-5: Anthropic Claude Haiku 5.5, fast and low-cost
+Models: the ``TEXT_EXTENDED_MODELS`` tier of common/llm_registry.py, which
+``--help`` lists; the default is ``DEFAULT_TEXT_MODEL_KEY``.
 
 Configuration:
   Uses medium reasoning effort and verbosity for accurate metadata extraction.
@@ -20,12 +15,14 @@ Environment variables:
     OMEKA_KEY_CREDENTIAL
   OpenAI:
     OPENAI_API_KEY
-  Gemini / Gemma:
-    GEMINI_API_KEY
+  Gemini:
+    GEMINI_API_KEY, or GOOGLE_GENAI_USE_VERTEXAI=1 with GOOGLE_CLOUD_PROJECT
   Mistral:
     MISTRAL_API_KEY
   Anthropic:
     ANTHROPIC_API_KEY
+  OpenRouter (the default model):
+    OPENROUTER_API_KEY
 
 Output CSV columns: o:id, Title, bibo:content, Subject AI, Spatial AI
 
@@ -33,9 +30,6 @@ Usage examples:
     python 01_NER_AI.py --item-set-id 123
     python 01_NER_AI.py --item-set-id 123 --model gpt-6-luna
     python 01_NER_AI.py --item-set-id 123 --model gemini-3.8-flash --async
-    python 01_NER_AI.py --item-set-id 123 --model gemma-4
-    python 01_NER_AI.py --item-set-id 123 --model mistral-large
-    python 01_NER_AI.py --item-set-id 123 --model ministral-14b
     python 01_NER_AI.py --item-set-id 123 --model claude-haiku-5-5
     python 01_NER_AI.py --item-set-id 123,456,789 --batch-size 8
     python 01_NER_AI.py --country "Burkina Faso" --model claude-haiku-5-5 --async
@@ -104,6 +98,7 @@ from common.llm_provider import (  # noqa: E402
     PROVIDER_OPENROUTER,
     PROVIDER_SELFHOSTED,
 )
+from common.gemini_utils import use_vertex_ai  # noqa: E402
 from common.log_redaction import configure_logging
 from common.rate_limiter import QuotaExhaustedError  # noqa: E402
 
@@ -146,9 +141,8 @@ def load_config(model_option: ModelOption, batch_size: int = BATCH_SIZE) -> Conf
     missing = []
     if model_option.provider == PROVIDER_OPENAI and not os.getenv('OPENAI_API_KEY'):
         missing.append('OPENAI_API_KEY')
-    if model_option.provider == PROVIDER_GEMINI:
-        if not (os.getenv('GEMINI_API_KEY') or os.getenv('GOOGLE_APPLICATION_CREDENTIALS')):
-            missing.append('GEMINI_API_KEY or GOOGLE_APPLICATION_CREDENTIALS')
+    if model_option.provider == PROVIDER_GEMINI and not (os.getenv('GEMINI_API_KEY') or use_vertex_ai()):
+        missing.append('GEMINI_API_KEY, or GOOGLE_GENAI_USE_VERTEXAI=1')
     if model_option.provider == PROVIDER_MISTRAL and not os.getenv('MISTRAL_API_KEY'):
         missing.append('MISTRAL_API_KEY')
     if model_option.provider == PROVIDER_ANTHROPIC and not os.getenv('ANTHROPIC_API_KEY'):
@@ -702,9 +696,7 @@ def prepare_run(args, mode_label: str) -> Optional[RunSetup]:
     config_table.add_row("Model", summary_from_option(model_option))
     config_table.add_row("Mode", mode_label)
     config_table.add_row("Batch Size", str(config.batch_size))
-    if model_option.provider == PROVIDER_OPENAI:
-        config_table.add_row("Reasoning Effort", config.llm_config.reasoning_effort or "default")
-    elif model_option.provider == PROVIDER_GEMINI:
+    if model_option.provider == PROVIDER_GEMINI:
         config_table.add_row("Thinking Level", config.llm_config.thinking_level or "default")
     elif model_option.provider in (PROVIDER_OPENROUTER, PROVIDER_SELFHOSTED):
         # Show the effective value after the provider adapter clamps the
@@ -716,9 +708,9 @@ def prepare_run(args, mode_label: str) -> Optional[RunSetup]:
             else model_option.default_reasoning_effort
         )
         config_table.add_row("Reasoning Effort", effective or "off")
-    elif model_option.provider == PROVIDER_ANTHROPIC:
+    else:
         effort = resolve_reasoning_effort(model_option, config.llm_config.reasoning_effort)
-        config_table.add_row("Effort", effort or "default")
+        config_table.add_row("Reasoning Effort", effort or "default")
     console.print(config_table)
     console.print()
 

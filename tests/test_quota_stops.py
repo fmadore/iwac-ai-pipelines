@@ -129,6 +129,108 @@ def test_pool_can_treat_any_escaped_error_as_fatal():
     assert max(started) <= 1  # the queued jobs were cancelled
 
 
+@pytest.mark.parametrize("interruption", [KeyboardInterrupt, RuntimeError])
+def test_an_interrupted_pool_does_not_send_the_queued_jobs(interruption):
+    """Leaving the pool waits for it, so Ctrl-C went on paying for the whole queue."""
+    from common.outcomes import pool_until_quota
+
+    started = []
+    with pytest.raises(interruption):
+        for _job, _result, _error in pool_until_quota(started.append, range(50), workers=1):
+            raise interruption
+    assert len(started) < 5
+
+
+# --- every adapter in common.llm_provider -------------------------------------
+# Real SDKs on a fake transport: what each one raises for a given HTTP answer is
+# the part a stub would have to guess.
+
+_OPENAI = "https://platform.openai.com/account"
+_REFUSALS = [
+    ("gpt-6-luna", 429, {"error": {
+        "message": "You exceeded your current quota, please check your plan and billing details.",
+        "type": "insufficient_quota", "code": "insufficient_quota"}}, True),
+    ("gpt-6-luna", 429, {"error": {
+        "message": "Rate limit reached on requests per day (RPD): Limit 10000.",
+        "type": "requests", "code": "rate_limit_exceeded"}}, True),
+    ("gpt-6-luna", 429, {"error": {
+        "message": f"Rate limit reached on tokens per min (TPM). Please try again in 4.2s. "
+                   f"Add a payment method at {_OPENAI}/billing to increase your rate limit.",
+        "type": "tokens", "code": "rate_limit_exceeded"}}, False),
+    ("deepseek-v4-flash-0731", 402, {"error": {"message": "Insufficient credits.", "code": 402}}, True),
+    ("deepseek-v4-flash-0731", 403, {"error": {
+        "message": "Key limit exceeded (total limit).", "code": 403}}, True),
+    ("deepseek-v4-flash-0731", 403, {"error": {"message": "Your input was flagged", "code": 403}}, False),
+    ("claude-haiku-5-5", 400, {"type": "error", "error": {
+        "type": "invalid_request_error",
+        "message": "Your credit balance is too low to access the Anthropic API."}}, True),
+    ("claude-haiku-5-5", 400, {"type": "error", "error": {
+        "type": "invalid_request_error", "message": "messages: at least one message is required"}}, False),
+    ("mistral-small", 402, {"message": "Payment required"}, True),
+    ("mistral-small", 429, {"message": "Requests rate limit exceeded", "type": "rate_limited"}, False),
+    ("gemini-3.8-flash", 429, {"error": {
+        "code": 429, "status": "RESOURCE_EXHAUSTED",
+        "message": "Quota exceeded for metric: generate_requests_per_model_per_day, limit: 0"}}, True),
+    ("gemini-3.8-flash", 429, {"error": {
+        "code": 429, "status": "RESOURCE_EXHAUSTED",
+        "message": "You exceeded your current quota. Please retry in 23.3s."}}, False),
+]
+
+
+def _client_answering(monkeypatch, key, status, body):
+    """The adapter for *key*, its real SDK answered by a fake server."""
+    import anthropic
+    import httpx2
+    import openai
+    from google import genai
+    from google.genai import types
+    from mistralai.client import Mistral
+
+    from common.llm_provider import LLMConfig, build_llm_client, get_model_option
+
+    for name in ("OPENAI", "MISTRAL", "ANTHROPIC", "OPENROUTER", "GEMINI"):
+        monkeypatch.setenv(f"{name}_API_KEY", "test-key")
+    requests = []
+
+    def answer(request):
+        requests.append(request)
+        return httpx2.Response(status, json=body, request=request)
+
+    client = build_llm_client(get_model_option(key), config=LLMConfig(sdk_max_retries=0))
+    http = httpx2.Client(transport=httpx2.MockTransport(answer))
+    client._client = {
+        "OpenAIResponsesClient": lambda: openai.OpenAI(api_key="k", max_retries=0, http_client=http),
+        "OpenRouterClient": lambda: openai.OpenAI(api_key="k", max_retries=0, http_client=http),
+        "AnthropicClient": lambda: anthropic.Anthropic(api_key="k", max_retries=0, http_client=http),
+        "MistralClient": lambda: Mistral(api_key="k", client=http),
+        "GeminiGenerateContentClient": lambda: genai.Client(
+            api_key="k", vertexai=False, http_options=types.HttpOptions(httpx_client=http)),
+    }[type(client).__name__]()
+    return client, requests
+
+
+@pytest.mark.parametrize("structured", [False, True])
+@pytest.mark.parametrize(
+    "key, status, body, stops", _REFUSALS,
+    ids=[f"{key}-{status}-{'stop' if stops else 'retry'}-{i}" for i, (key, status, _, stops) in enumerate(_REFUSALS)])
+def test_a_refusal_about_money_stops_the_run(monkeypatch, key, status, body, stops, structured):
+    """The text pipelines stop on QuotaExhaustedError, which no adapter raised:
+    an empty account was asked again for every remaining document."""
+    from pydantic import BaseModel
+
+    class Answer(BaseModel):
+        text: str = ""
+
+    client, requests = _client_answering(monkeypatch, key, status, body)
+    with pytest.raises(Exception) as caught:
+        if structured:
+            client.generate_structured("system", "user", Answer)
+        else:
+            client.generate("system", "user")
+    assert isinstance(caught.value, QuotaExhaustedError) is stops
+    assert len(requests) == 1
+
+
 # --- AI_summary/02 ------------------------------------------------------------
 
 summary = _load("summary_quota", "AI_summary/02_AI_generate_summaries.py")
@@ -195,29 +297,92 @@ def test_citation_extraction_raises_instead_of_counting_a_failed_chunk():
 
 # --- AI_youtube_transcription/02 ---------------------------------------------
 
-def test_youtube_exits_non_zero_when_the_quota_stopped_it(tmp_path, monkeypatch):
-    youtube = _load("youtube_quota", "AI_youtube_transcription/02_AI_transcribe_youtube.py")
-    work_list = tmp_path / "work.csv"
-    work_list.write_text("", encoding="utf-8")
+youtube = _load("youtube_quota", "AI_youtube_transcription/02_AI_transcribe_youtube.py")
+
+
+def _youtube_run(tmp_path, monkeypatch, second_video):
+    """main() on two videos: the first is transcribed, the second raises.
+
+    Returns the exit code and what the language report was given.
+    """
     from types import SimpleNamespace
 
+    work_list = tmp_path / "work.csv"
+    work_list.write_text("", encoding="utf-8")
     videos = [SimpleNamespace(item_id=i, duration_seconds=60) for i in (1, 2)]
+    reported = []
 
     class Transcriber:
         def __init__(self, **kwargs):
             pass
 
         def transcribe_video(self, video, output_dir):
-            raise ServedModelMismatchError("rerouted")
+            if video.item_id == 2:
+                raise second_video
+            return youtube.VideoResult(video=video, status="partial")
 
     monkeypatch.setattr(youtube, "read_work_list", lambda path: videos)
     monkeypatch.setattr(youtube, "select_prompt", lambda number: ("prompt", "label"))
     monkeypatch.setattr(youtube, "YouTubeTranscriber", Transcriber)
     monkeypatch.setattr(youtube, "open_checkpoint", lambda *a, **k: None)
     monkeypatch.setattr(youtube, "select_pending", lambda videos, *a: (list(videos), 0))
-    monkeypatch.setattr(youtube, "write_language_report", lambda *a: None)
-    monkeypatch.setattr(youtube, "print_summary", lambda *a, **k: None)
+    monkeypatch.setattr(youtube, "write_language_report",
+                        lambda folder, results: reported.extend(r.video.item_id for r in results))
     monkeypatch.setattr(sys, "argv", ["02", "--model", next(iter(youtube.ALLOWED_MODELS)),
                                       "--work-list", str(work_list), "--output-dir", str(tmp_path)])
+    return youtube.main(), reported
 
-    assert youtube.main() == 1  # no video finished: all([]) used to make this 0
+
+def test_youtube_exits_non_zero_and_names_what_stopped_it(tmp_path, monkeypatch, capsys):
+    code, reported = _youtube_run(tmp_path, monkeypatch, ServedModelMismatchError("rerouted"))
+    assert code == 1 and reported == [1]
+    printed = capsys.readouterr().out
+    assert "Another model answered" in printed and "quota" not in printed.lower()
+
+
+def test_youtube_reports_the_languages_it_heard_before_ctrl_c(tmp_path, monkeypatch):
+    """A video marked done is skipped by the next run, which cannot report it."""
+    code, reported = _youtube_run(tmp_path, monkeypatch, KeyboardInterrupt())
+    assert code != 0 and reported == [1]
+
+
+# --- A rerouted model is not an empty account ---------------------------------
+
+def _reroutes(*args, **kwargs):
+    raise ServedModelMismatchError("asked for one model, another answered")
+
+
+def test_the_reason_for_a_stop_survives_the_scripts_that_pass_it_on(monkeypatch, tmp_path):
+    """Two scripts re-raised every stop as a plain QuotaExhaustedError, so the
+    operator was told to wait for a quota that was not the problem."""
+    from types import SimpleNamespace
+
+    correction = _load("ocr_correction_quota", "AI_ocr_correction/02_correct_ocr_text.py")
+    with pytest.raises(ServedModelMismatchError):
+        correction.correct_text_with_llm(SimpleNamespace(generate=_reroutes), "texte", "system")
+
+    magazine = _load("magazine_quota", "AI_summary_issue/magazine_extraction.py")
+    monkeypatch.setattr(magazine, "build_llm_client",
+                        lambda option, config: SimpleNamespace(generate_structured=_reroutes))
+    with pytest.raises(ServedModelMismatchError):
+        magazine.build_text_consolidator(None)("system", "[]")
+
+
+def test_a_voxtral_transcript_by_another_model_is_refused(tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    voxtral = _load("voxtral_quota", "AI_audio_summary/02b_AI_transcribe_audio_voxtral.py")
+    audio = tmp_path / "a.mp3"
+    audio.write_bytes(b"audio")
+    worker = voxtral.VoxtralTranscriber.__new__(voxtral.VoxtralTranscriber)
+    worker.model, worker.language, worker.diarize = "voxtral-small-transcribe-3-0", None, False
+    worker.rate_limiter, worker.client = MagicMock(), MagicMock()
+    complete = worker.client.audio.transcriptions.complete
+
+    complete.return_value = SimpleNamespace(text="Bonjour", model="voxtral-small-transcribe-3-0", segments=None)
+    assert worker.transcribe_audio(audio)[0] == "Bonjour"
+    complete.return_value = SimpleNamespace(text="Bonjour", model="voxtral-small-transcribe-4-0", segments=None)
+    with pytest.raises(ServedModelMismatchError):
+        worker.transcribe_audio(audio)
+    assert complete.call_count == 2, "asking again gets the same model"

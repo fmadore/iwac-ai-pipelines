@@ -57,7 +57,9 @@ SUBJECT_OUTPUT_COLUMN = "Subject AI Reconciled ID"
 TAG_SPATIAL = "spatial"
 
 #: Suffixes the run itself writes, which must never be picked up as input.
-DERIVED_MARKERS = ("_reconciled", "_unreconciled", "_ambiguous_authorities", "_potential_reconciliation")
+#: ``_context_decisions`` is the log of ``AI_NER/02b``.
+DERIVED_MARKERS = ("_reconciled", "_unreconciled", "_ambiguous_authorities", "_potential_reconciliation",
+                   "_context_decisions")
 
 
 def find_input_csv(output_dir: Path, *, accept: Callable[[str], bool] = lambda name: True) -> Optional[Path]:
@@ -195,14 +197,16 @@ def run_reconciliation(
     console.rule("[bold cyan]Step 3: Generate Potential Matches")
     for tag, metadata in ((TAG_SPATIAL, spatial_metadata), (subject_tag, combined_metadata)):
         unreconciled_path = Path(f"{base}_unreconciled_{tag}.csv")
+        potential_path = Path(f"{base}_potential_reconciliation_{tag}.csv")
         if not unreconciled_path.exists():
+            potential_path.unlink(missing_ok=True)  # an earlier run's, for terms matched since
             console.print(f"[dim]No {tag} unreconciled values to process[/]")
             continue
         console.print(f"\n[dim]Processing {tag} unreconciled values...[/]")
         create_potential_reconciliation_csv(
             unreconciled_csv_path=str(unreconciled_path),
             authority_metadata=metadata,
-            output_csv_path=f"{base}_potential_reconciliation_{tag}.csv",
+            output_csv_path=str(potential_path),
             min_similarity=MULTI_WORD_MIN_SIMILARITY,
             max_candidates_per_value=DEFAULT_MAX_CANDIDATES,
         )

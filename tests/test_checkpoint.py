@@ -1,5 +1,6 @@
 """Tests for atomic, provenance-aware batch checkpoints."""
 
+import csv
 import json
 
 import pytest
@@ -53,3 +54,14 @@ def test_load_csv_ids_requires_expected_header(tmp_path):
     csv_path.write_text("Title\nA\n", encoding="utf-8")
     with pytest.raises(CheckpointMismatch, match="no 'o:id' column"):
         load_csv_ids(csv_path, "o:id")
+
+
+def test_load_csv_ids_reads_rows_that_carry_a_long_text(tmp_path):
+    """The NER output holds each document's full text; csv stops at 128 KB by default."""
+    csv_path = tmp_path / "output.csv"
+    csv_path.write_text(f"o:id,bibo:content\n12,{'x' * 200_000}\n13,short\n", encoding="utf-8")
+    previous = csv.field_size_limit(131_072)
+    try:
+        assert load_csv_ids(csv_path, "o:id") == {"12", "13"}
+    finally:
+        csv.field_size_limit(previous)

@@ -50,7 +50,7 @@ from common.llm_provider import (
     get_model_option,
     summary_from_option,
 )
-from common.console_utils import standard_progress
+from common.console_utils import standard_progress, stop_panel
 from common.rate_limiter import QuotaExhaustedError, is_quota_exhausted
 from common.retry import retry_with_backoff
 from common.llm_registry import PROVIDER_GEMINI, clamp_thinking_level
@@ -602,7 +602,8 @@ def process_alto_files(
                     client, alto_file, output_file, system_prompt, max_lines_per_request
                 )
             except QuotaExhaustedError as exc:
-                console.print(f"[red]✗[/] Quota exhausted at {alto_file.name}: {exc}")
+                console.print(f"[red]✗[/] Stopped at {alto_file.name}")
+                console.print(stop_panel(exc))
                 error_count += len(alto_files) - index
                 break
 

@@ -14,9 +14,12 @@ from common.gemini_page_processor import (
     BLANK_PAGE_MARKER,
     TRUNCATION_MARKER,
     GeminiPageProcessor,
+    PageFallback,
+    PageNotRead,
     PagePolicy,
     _join_pages,
     is_blank_page,
+    process_pdf_batch,
 )
 from common import gemini_utils
 from common.gemini_utils import INLINE_REQUEST_LIMIT_BYTES
@@ -79,14 +82,16 @@ def test_max_tokens_salvages_partial_text():
     assert result == "half a page" + TRUNCATION_MARKER
 
 
-def test_max_tokens_with_nothing_recoverable_skips_page():
-    processor, _ = make_processor(make_response(None, "FinishReason.MAX_TOKENS"))
-    assert processor.process_page_inline(b"%PDF", 1) is None
+@pytest.mark.parametrize("reason", ["RECITATION", "MAX_TOKENS"])
+def test_an_answer_without_text_is_final(reason):
+    """The Files API used to send the page a second time, for the same answer."""
+    processor, client = make_processor(make_response(None, f"FinishReason.{reason}"))
 
+    with pytest.raises(PageNotRead):
+        processor.process_page(b"%PDF", 1)
 
-def test_recitation_without_hook_skips_page():
-    processor, _ = make_processor(make_response(None, "FinishReason.RECITATION"))
-    assert processor.process_page_inline(b"%PDF", 1) is None
+    assert client.models.generate_content.call_count == 1
+    client.files.upload.assert_not_called()
 
 
 def test_recitation_hook_can_recover_the_page():
@@ -133,6 +138,18 @@ def test_failed_inline_falls_back_to_upload():
         assert processor.process_page(b"%PDF", 1) == "uploaded"
 
     upload.assert_called_once()
+
+
+def test_vertex_ai_never_uploads_whatever_the_page_size():
+    """Vertex AI has no Files API; the SDK raises on ``files.upload`` there."""
+    processor, client = make_processor(None, side_effect=RuntimeError("empty"))
+    client.vertexai = True
+
+    assert processor.process_page(b"%PDF", 1) is None
+    assert processor.process_page(b"x" * (INLINE_REQUEST_LIMIT_BYTES + 1), 2) is None
+
+    assert client.models.generate_content.call_count == 2
+    client.files.upload.assert_not_called()
 
 
 def test_media_resolution_is_set_on_the_part():
@@ -197,6 +214,149 @@ def test_served_model_mismatch_stops_the_pdf(tmp_path):
             processor.process_pdf(tmp_path / "doc.pdf", tmp_path / "doc.txt")
 
     assert (tmp_path / "partial" / "doc.txt").read_text(encoding="utf-8") == "first page"
+
+
+# ---------------------------------------------------------------------------
+# Pages read by another model
+# ---------------------------------------------------------------------------
+
+def process_two_pages(tmp_path, fallback):
+    """A two-page PDF whose second page Gemini blocks, with *fallback* in the policy."""
+    processor, _ = make_processor(
+        None, policy=PagePolicy(user_prompt="Transcribe.", fallback=fallback),
+        side_effect=[make_response("page one"), make_response(None, "FinishReason.RECITATION")],
+    )
+    (tmp_path / "doc.pdf").write_bytes(b"synthetic source")
+    with patch("common.gemini_page_processor.PdfPageSource", return_value=fake_page_source(2)):
+        return processor.process_pdf(tmp_path / "doc.pdf", tmp_path / "doc.txt")
+
+
+def test_a_page_read_by_another_model_keeps_the_document_out_of_the_upload(tmp_path):
+    """Step 03 stamps one model per text: here it would sign Mistral's page as Gemini's."""
+    from common.artifacts import read_artifact
+
+    asked = []
+
+    def read_page(page_bytes, page_num):
+        asked.append((page_bytes, page_num))
+        return "page two"
+
+    result = process_two_pages(tmp_path, PageFallback("other-ocr", read_page))
+
+    assert asked == [(b"%PDF", 2)]  # the page itself, not Gemini's handle on it
+    assert not result.ok and result.fallback_pages == [2] and not result.failed_pages
+    assert not (tmp_path / "doc.txt").exists()
+    assert result.output_file == tmp_path / "partial" / "doc.txt"
+    assert result.output_file.read_text(encoding="utf-8") == "page one\n\n--- Page 2 ---\n\npage two"
+    manifest = read_artifact(result.output_file, allow_partial=True)
+    assert manifest["complete"] is False
+    assert manifest["details"]["fallback_model"] == "other-ocr"
+    assert manifest["details"]["fallback_pages"] == [2]
+
+
+def test_a_page_no_model_reads_has_failed(tmp_path):
+    result = process_two_pages(tmp_path, PageFallback("other-ocr", lambda page_bytes, page_num: None))
+    assert result.failed_pages == [2] and result.fallback_pages == []
+
+
+def test_the_fallback_model_running_out_of_quota_stops_the_pdf(tmp_path):
+    def read_page(page_bytes, page_num):
+        raise QuotaExhaustedError("no credit left")
+
+    with pytest.raises(QuotaExhaustedError, match="no credit left"):
+        process_two_pages(tmp_path, PageFallback("other-ocr", read_page))
+    assert (tmp_path / "partial" / "doc.txt").read_text(encoding="utf-8") == "page one"
+
+
+@pytest.fixture
+def ocr_script():
+    import importlib.util
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parent.parent / "AI_ocr_extraction" / "02_gemini_ocr_processor.py"
+    spec = importlib.util.spec_from_file_location("ocr_gemini_processor", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_mistral_fallback_names_its_model_and_stops_on_a_reroute(ocr_script, monkeypatch):
+    """Every exception used to end as "this page failed", a dead quota included."""
+    from common.rate_limiter import ServedModelMismatchError
+
+    mistral = MagicMock()
+    monkeypatch.setattr(ocr_script, "MistralOcrClient", lambda api_key, logger: mistral)
+    fallback = ocr_script.build_mistral_recitation_fallback("key", MagicMock())
+    assert fallback.model == "mistral-ocr-4-1"
+
+    mistral.process_page_bytes.return_value = "texte"
+    assert fallback.read_page(b"%PDF", 4) == "texte"
+    assert mistral.process_page_bytes.call_args.args == (b"%PDF",)
+
+    mistral.process_page_bytes.side_effect = ConnectionError("down")
+    assert fallback.read_page(b"%PDF", 4) is None
+    mistral.process_page_bytes.side_effect = ServedModelMismatchError("answered by another release")
+    with pytest.raises(ServedModelMismatchError):
+        fallback.read_page(b"%PDF", 4)
+
+
+# ---------------------------------------------------------------------------
+# A batch of PDFs
+# ---------------------------------------------------------------------------
+
+def run_batch(tmp_path, answers, **kwargs):
+    """Two one-page PDFs through a processor that answers with *answers*."""
+    for name in ("a.pdf", "b.pdf"):
+        (tmp_path / name).write_bytes(name.encode())
+    processor, client = make_processor(None, side_effect=answers)
+    with patch("common.gemini_page_processor.PdfPageSource", side_effect=lambda _path: fake_page_source(1)):
+        batch = process_pdf_batch(
+            processor, [tmp_path / "a.pdf", tmp_path / "b.pdf"], tmp_path / "out", **kwargs)
+    return batch, client.models.generate_content.call_count
+
+
+def test_a_resumed_batch_sends_only_what_is_left(tmp_path):
+    """After a stop at PDF 80 of 100, the same command used to read all 100 again."""
+    first, _ = run_batch(tmp_path, [make_response("text a"), QuotaExhaustedError("daily limit")])
+    assert (first.processed, first.failed) == (1, 1)
+
+    second, calls = run_batch(tmp_path, [make_response("text b")])
+    assert calls == 1
+    assert (second.processed, second.skipped, second.failed) == (1, 1, 0)
+    assert (tmp_path / "out" / "a.txt").read_text(encoding="utf-8") == "text a"
+
+    forced, calls = run_batch(tmp_path, [make_response("new a"), make_response("new b")], force=True)
+    assert calls == 2 and forced.processed == 2
+    assert (tmp_path / "out" / "a.txt").read_text(encoding="utf-8") == "new a"
+
+
+def test_a_changed_pdf_or_setting_is_not_taken_as_done(tmp_path):
+    run_batch(tmp_path, [make_response("text a"), make_response("text b")])
+    processor, _ = make_processor(None)
+    output = tmp_path / "out" / "a.txt"
+    assert processor.is_current(tmp_path / "a.pdf", output)
+
+    other, _ = make_processor(None, policy=PagePolicy(user_prompt="Another request."))
+    assert not other.is_current(tmp_path / "a.pdf", output)
+    (tmp_path / "a.pdf").write_bytes(b"rescanned")
+    assert not processor.is_current(tmp_path / "a.pdf", output)
+
+
+def test_the_batch_keeps_what_stopped_it(tmp_path):
+    """The scripts announced an exhausted quota even when another model had answered."""
+    from common.console_utils import stop_panel
+    from common.rate_limiter import ServedModelMismatchError
+
+    batch, _ = run_batch(tmp_path, [ServedModelMismatchError("asked for 3.7, answered by 3.8")])
+    assert batch.quota_exhausted and isinstance(batch.stop_error, ServedModelMismatchError)
+
+    def printed(error):
+        out = io.StringIO()
+        Console(file=out, width=200).print(stop_panel(error))
+        return out.getvalue()
+
+    assert "answered by 3.8" in printed(batch.stop_error) and "quota" not in printed(batch.stop_error).lower()
+    assert "Quota or credit exhausted" in printed(QuotaExhaustedError("[per_day] limit"))
 
 
 # ---------------------------------------------------------------------------
@@ -374,3 +534,32 @@ def test_blank_page_counts_as_read_and_leaves_no_text(tmp_path):
     text = output.read_text(encoding="utf-8")
     assert BLANK_PAGE_MARKER not in text
     assert text == "first\n\n--- Page 2 ---\n\n\n\n--- Page 3 ---\n\nthird"
+
+
+# --- The rephrased requests of AI_htr_extraction -----------------------------------
+
+def _handwriting_hook(*responses):
+    """The HTR ``on_blocked`` hook on a client that gives *responses* in turn."""
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parent.parent / "AI_htr_extraction" / "gemini_htr_processor.py"
+    spec = importlib.util.spec_from_file_location("htr_for_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    client = MagicMock()
+    client.models.generate_content.side_effect = list(responses)
+    hook = module.build_recitation_fallback(client, "gemini-4-carbon", None, "arabic", MagicMock())
+    return hook, client.models.generate_content
+
+
+def test_a_rephrased_page_that_is_cut_off_is_marked():
+    """It was returned as complete, so half a page was committed for upload."""
+    hook, _ = _handwriting_hook(make_response("نصف الصفحة", "MAX_TOKENS"))
+    assert hook("page", 1) == "نصف الصفحة" + TRUNCATION_MARKER
+
+
+def test_a_rephrased_page_still_blocked_partway_is_asked_again():
+    hook, calls = _handwriting_hook(make_response("بداية", "RECITATION"), make_response("النص كامل", "STOP"))
+    assert hook("page", 1) == "النص كامل"
+    assert calls.call_count == 2

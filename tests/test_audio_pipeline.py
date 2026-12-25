@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from rich.console import Console
 
+from common.omeka_text_updater import annotation_key_for
 from segments import GENERATOR_FIELD, read_header, write_transcription
 
 
@@ -211,7 +212,7 @@ def test_the_annotation_property_is_the_transcription_one():
     ("", None),
 ])
 def test_only_a_pinned_model_with_an_authority_item_can_be_named(generator, expected):
-    assert updater.annotation_key_for(generator) == expected
+    assert annotation_key_for(generator) == expected
 
 
 def test_every_model_02_offers_is_citable_or_an_acknowledged_alias():
@@ -231,18 +232,18 @@ def test_every_model_02_offers_is_citable_or_an_acknowledged_alias():
             assert model in AI_MODEL_ITEMS, f"{model} has no Omeka authority item"
 
 
-def test_voxtral_still_has_no_authority_item():
-    """Why --model is optional rather than required.
+def test_only_the_previous_voxtral_generation_has_no_authority_item():
+    """Why --no-model-annotation is still needed for one of ``02b``'s models.
 
-    The day one is created, ``02b``'s output becomes annotatable and this test
-    is the thing that says so.
+    The day it gets an item, its transcripts become annotatable too and this
+    test is the thing that says so.
     """
     from common.iwac_config import AI_MODEL_ITEMS
 
     assert voxtral_module.DEFAULT_MODEL in voxtral_module.ALLOWED_MODELS
     assert "voxtral-mini-2602" not in AI_MODEL_ITEMS
     for model in ("voxtral-small-transcribe-3-0", "voxtral-mini-transcribe-3-0"):
-        assert updater.annotation_key_for(f"Mistral {model}") == model
+        assert annotation_key_for(f"Mistral {model}") == model
 
 
 # --- Reading the header back off disk ---------------------------------------
@@ -516,12 +517,14 @@ def test_an_unannotated_write_still_writes_the_transcript():
     assert "@annotation" not in written
 
 
-def bare_voxtral():
+def bare_voxtral(model=voxtral_module.DEFAULT_MODEL):
     """A Voxtral transcriber with no API key resolved and no network client."""
-    return voxtral_module.VoxtralTranscriber.__new__(voxtral_module.VoxtralTranscriber)
+    transcriber = voxtral_module.VoxtralTranscriber.__new__(voxtral_module.VoxtralTranscriber)
+    transcriber.model = model
+    return transcriber
 
 
-def warnings_for(duration):
+def warnings_for(duration, model=voxtral_module.DEFAULT_MODEL):
     """Run the length check against a stubbed ffprobe and return what it printed.
 
     Patching the name on the module is also the assertion that the helper is
@@ -530,22 +533,26 @@ def warnings_for(duration):
     """
     with patch.object(voxtral_module, "probe_duration_seconds", return_value=duration), \
             patch.object(voxtral_module, "console") as console:
-        bare_voxtral()._warn_if_too_long(Path("interview.mp3"))
+        bare_voxtral(model)._warn_if_too_long(Path("interview.mp3"))
     return [call.args[0] for call in console.print.call_args_list]
 
 
-def test_file_over_the_three_hour_cap_is_flagged():
-    warnings = warnings_for(4 * 3600.0)
-    assert len(warnings) == 1
-    assert "4.0 h" in warnings[0]
+def test_a_two_hour_file_is_flagged_only_where_that_length_is_not_documented():
+    """Three hours is documented for the 2602 model alone, and it is no longer the default."""
+    (warning,) = warnings_for(2 * 3600.0)
+    assert "2.0 h" in warning
+    assert voxtral_module.DEFAULT_MODEL in warning
+    assert len(warnings_for(2 * 3600.0, "voxtral-mini-transcribe-3-0")) == 1
+    assert warnings_for(2 * 3600.0, "voxtral-mini-2602") == []
 
 
-def test_file_within_the_cap_is_not_flagged():
-    assert warnings_for(2 * 3600.0) == []
+def test_a_file_within_the_documented_length_is_not_flagged():
+    for model in voxtral_module.ALLOWED_MODELS:
+        assert warnings_for(50 * 60.0, model) == []
 
 
 def test_unknown_duration_is_not_flagged():
-    """Without ffprobe the length is unknown. Voxtral's cap is a soft warning,
+    """Without ffprobe the length is unknown. The length check is a soft warning,
     not a gate, so an unmeasurable file is sent rather than pre-emptively
     scolded — the ``duration and`` short-circuit is what keeps ``None`` quiet.
     """
@@ -561,9 +568,9 @@ def test_the_transcribe_header_resolves_to_its_authority_item():
     """
     from common.iwac_config import AI_MODEL_ITEMS
 
-    assert updater.annotation_key_for("Google gemini-transcribe-1") == "gemini-transcribe-1"
+    assert annotation_key_for("Google gemini-transcribe-1") == "gemini-transcribe-1"
     assert AI_MODEL_ITEMS["gemini-transcribe-1"]["item_id"] == 247229
-    assert updater.annotation_key_for("Google gemini-3.5-transcribe") == "gemini-3.5-transcribe"
+    assert annotation_key_for("Google gemini-3.5-transcribe") == "gemini-3.5-transcribe"
     assert AI_MODEL_ITEMS["gemini-3.5-transcribe"]["item_id"] == 113077
 
 
@@ -706,3 +713,23 @@ def test_an_interrupted_split_is_rebuilt_not_reused(tmp_path):
 
     segments.cleanup_temp_segments(source, parts)
     assert not (root / "talk").exists()
+
+
+def test_a_recording_with_a_missing_segment_is_not_reported_as_done(tmp_path, monkeypatch):
+    """The transcript is saved for a retry, and the batch used to exit 0 on it."""
+    worker = bare_transcriber()
+    worker.generator_label = "Google gemini-3.8-flash"
+    segments = [tmp_path / f"s{n}.mp3" for n in (1, 2)]
+    monkeypatch.setattr(transcription_module, "split_audio_file", lambda *a: segments)
+    monkeypatch.setattr(transcription_module, "cleanup_temp_segments", lambda *a: None)
+    recording = tmp_path / "sermon.mp3"
+    recording.write_bytes(b"audio")
+
+    def transcribe(answers):
+        monkeypatch.setattr(worker, "transcribe_audio", lambda *a: answers.pop(0))
+        return worker.transcribe_new_file(
+            recording, is_video=False, split_segments=True, output_folder=str(tmp_path))
+
+    assert transcribe(["début", None]) is False
+    assert "TRANSCRIPTION FAILED" in (tmp_path / "sermon_transcription.txt").read_text(encoding="utf-8")
+    assert transcribe(["début", "fin"]) is True

@@ -48,7 +48,8 @@ def _write_ai_csv(path):
 def test_newest_ai_output_is_chosen_and_derived_files_never_are(tmp_path):
     old, new = tmp_path / "item_set_1_processed.csv", tmp_path / "item_set_2_processed.csv"
     derived = tmp_path / "item_set_2_processed_reconciled.csv"
-    for index, path in enumerate((old, new, derived)):
+    decisions = tmp_path / "item_set_2_processed_context_decisions.csv"
+    for index, path in enumerate((old, new, derived, decisions)):
         path.write_text("o:id\n", encoding="utf-8")
         os.utime(path, (1_000 + index, 1_000 + index))
     assert find_input_csv(tmp_path) == new
@@ -87,6 +88,25 @@ def test_run_writes_ids_for_matches_and_lists_what_is_left(tmp_path):
     ).read_text(encoding="utf-8")
     assert "Koudougou" in unmatched_places and "Ouagadougou" not in unmatched_places
     assert "Zakat" in unmatched_subjects
+
+
+def test_a_rerun_with_nothing_left_removes_the_earlier_lists(tmp_path):
+    """02b, step 04 and the authority plan all read these files as current."""
+    source = tmp_path / "run.csv"
+    source.write_text("o:id,Spatial AI,Subject AI\n1,Koudougou,Zakat\n", encoding="utf-8")
+
+    def leftovers():
+        return sorted(p.name.removeprefix("run_") for p in tmp_path.glob("run_*") if "_reconciled" not in p.name)
+
+    def run(authorities):
+        run_reconciliation(FakeOmekaClient(authorities), source, subject_tag="subject",
+                           console=Console(file=io.StringIO()))
+
+    run({"268": [_item(12, "Koudougoo")], "1": [_item(30, "Zakat"), _item(31, "Zakat")]})
+    assert leftovers() == ["ambiguous_authorities_subject.csv", "potential_reconciliation_spatial.csv",
+                           "unreconciled_spatial.csv", "unreconciled_subject.csv"]
+    run({"268": [_item(12, "Koudougou")], "1": [_item(30, "Zakat")]})
+    assert leftovers() == []
 
 
 def test_main_fails_without_credentials_or_input(tmp_path, monkeypatch):

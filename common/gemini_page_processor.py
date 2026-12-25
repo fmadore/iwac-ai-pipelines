@@ -6,7 +6,8 @@ Shared page-by-page Gemini PDF processing loop.
 different prompts: split a PDF into single-page documents, send each page
 inline (falling back to the Files API when it is too large), retry only
 transient failures, interpret ``finish_reason``, join the surviving pages with
-``--- Page N ---`` markers, and abort the whole batch on quota exhaustion.
+``--- Page N ---`` markers, skip the PDFs an earlier run finished, and abort the
+whole batch on quota exhaustion.
 
 Keeping two copies let them drift, and each drift lost something:
 
@@ -36,7 +37,7 @@ import random
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from google.genai import types
 from google.genai import errors as genai_errors
@@ -52,7 +53,7 @@ from common.gemini_utils import (
 )
 from common.pdf_utils import PdfPageSource
 from common.checkpoint import atomic_write_text, sha256_file
-from common.artifacts import invalidate_artifact, commit_artifact
+from common.artifacts import artifact_matches, commit_artifact, invalidate_artifact
 from common.rate_limiter import QuotaExhaustedError, RateLimiter, is_quota_exhausted
 
 LOGGER = logging.getLogger(__name__)
@@ -70,6 +71,33 @@ BLANK_PAGE_MARKER = "[BLANK PAGE]"
 RETRYABLE_API_CODES = (429, 500, 503)
 
 
+class PageNotRead(Exception):
+    """The model answered, and there is no text in its answer.
+
+    Raised for ``RECITATION`` and for a ``MAX_TOKENS`` cut before the first
+    word. It is an answer, not a failed request: sending the page again, inline
+    or through the Files API, pays a second time for the same one.
+    """
+
+
+@dataclass(frozen=True)
+class PageFallback:
+    """Another model, asked to read the pages Gemini answers ``RECITATION`` on.
+
+    Its text is not Gemini's, and the write step records one model per
+    document, so a document with a page read this way is kept in ``partial/``.
+
+    Attributes:
+        model: What the sidecar names as the reader of those pages.
+        read_page: Receives the page as a one-page PDF and its number; returns
+            the text, or None when this model does not read it either. A
+            :class:`QuotaExhaustedError` it raises stops the batch.
+    """
+
+    model: str
+    read_page: Callable[[bytes, int], Optional[str]]
+
+
 @dataclass
 class PagePolicy:
     """The provider-specific parts of a page request.
@@ -81,16 +109,19 @@ class PagePolicy:
             and on the uploaded file alike. A PDF part accepts at most ``HIGH``;
             ``ULTRA_HIGH`` is for image parts and a 400 on a PDF (verified on
             every Gemini model, 2026-10-23), so it is refused here.
-        on_blocked: Called when the model returns RECITATION. Receives the page
-            content (Part or uploaded File) and page number, and returns
-            recovered text or None. Defaults to skipping the page.
-        max_retries: Attempts for the Files API path (including the first).
+        on_blocked: Called when the model returns RECITATION, to ask **the same
+            model** in other words. Receives the page content (Part or uploaded
+            File) and page number, and returns recovered text or None.
+        fallback: Another model for the pages still blocked after that. Without
+            one they are skipped.
+        max_retries: Attempts per path, inline and Files API (including the first).
         base_delay: Initial backoff in seconds; doubles per attempt.
     """
 
     user_prompt: str
     media_resolution: Optional[str] = None
     on_blocked: Optional[Callable[[object, int], Optional[str]]] = None
+    fallback: Optional[PageFallback] = None
     max_retries: int = 3
     base_delay: float = 5.0
 
@@ -109,7 +140,11 @@ class PdfResult:
     failed_pages: List[int] = field(default_factory=list)
     truncated_pages: List[int] = field(default_factory=list)
     blank_pages: List[int] = field(default_factory=list)
+    #: Pages read by :attr:`PagePolicy.fallback`, not by the run's model.
+    fallback_pages: List[int] = field(default_factory=list)
     quota_exhausted: bool = False
+    #: Finished by an earlier run with the same settings; nothing was sent.
+    skipped: bool = False
     output_file: Optional[Path] = None
     output_size: int = 0
 
@@ -119,9 +154,9 @@ class PdfResult:
 
     @property
     def ok(self) -> bool:
-        """True only for a complete, untruncated document written this run."""
+        """True only for a complete, untruncated, one-model document written this run."""
         return (self.total_pages > 0 and self.successful_pages == self.total_pages
-                and not self.failed_pages and not self.truncated_pages
+                and not self.failed_pages and not self.truncated_pages and not self.fallback_pages
                 and not self.quota_exhausted and self.output_file is not None)
 
 
@@ -180,13 +215,12 @@ class GeminiPageProcessor:
             config=self.generation_config,
         )
 
-    def _extract(self, response, page_content, page_num: int) -> Optional[str]:
+    def _extract(self, response, page_content, page_num: int) -> str:
         """Validate a response and pull out the text.
 
-        Returns None when the page should be skipped without retrying
-        (RECITATION with no recovery, or MAX_TOKENS with nothing salvageable).
-
         Raises:
+            PageNotRead: RECITATION with no recovery, or MAX_TOKENS with
+                nothing salvageable. Neither is worth sending again.
             RuntimeError: when the response is structurally invalid or empty,
                 so the caller can retry or fall back.
         """
@@ -205,11 +239,8 @@ class GeminiPageProcessor:
                 recovered = self.policy.on_blocked(page_content, page_num)
                 if recovered:
                     return recovered
-            self.console.print(
-                f"  [yellow]⚠ Page {page_num} skipped[/] - content blocked (potential copyrighted material)"
-            )
             self.logger.warning("Page %d: RECITATION — Gemini blocked output", page_num)
-            return None
+            raise PageNotRead("content blocked (potential copyrighted material)")
 
         if reason == "MAX_TOKENS":
             # Partial text is still valuable for a transcription; keep it and
@@ -223,9 +254,8 @@ class GeminiPageProcessor:
                     "Page %d: MAX_TOKENS — truncated but %d chars recovered", page_num, len(partial)
                 )
                 return partial + TRUNCATION_MARKER
-            self.console.print(f"  [red]✗ Page {page_num}[/] - MAX_TOKENS with no recoverable text")
             self.logger.error("Page %d: MAX_TOKENS but no text could be extracted", page_num)
-            return None
+            raise PageNotRead("output exceeded max tokens before any text")
 
         if not candidate.content or not candidate.content.parts:
             raise RuntimeError(f"No valid response. Finish reason: {finish_reason}")
@@ -342,15 +372,55 @@ class GeminiPageProcessor:
                 delete_uploaded_file(self.client, uploaded)
 
     def process_page(self, page_bytes: bytes, page_num: int) -> Optional[str]:
-        """Try inline, then the Files API. Returns text or None."""
+        """Try inline, then the Files API. Returns text or None.
+
+        Vertex AI has no Files API: there every page goes inline, whatever its
+        size, and a page refused inline has failed.
+
+        Raises:
+            PageNotRead: the model answered without text.
+        """
+        files_api = getattr(self.client, "vertexai", False) is not True
         text = None
-        if len(page_bytes) <= INLINE_REQUEST_LIMIT_BYTES:
+        if len(page_bytes) <= INLINE_REQUEST_LIMIT_BYTES or not files_api:
             text = self.process_page_inline(page_bytes, page_num)
-        if not text:
+        if not text and files_api:
             text = self.process_page_upload(page_bytes, page_num)
         return text
 
+    def _read_page(self, page_bytes: bytes, page_num: int, result: PdfResult) -> Optional[str]:
+        """One page's text, from the fallback model when the run's own gives none."""
+        try:
+            return self.process_page(page_bytes, page_num)
+        except PageNotRead as exc:
+            fallback = self.policy.fallback
+            if fallback is None:
+                self.console.print(f"  [yellow]⚠ Page {page_num} skipped[/] - {exc}")
+                return None
+            self.console.print(f"  [yellow]⚠[/] Page {page_num}: {exc}; trying {fallback.model}...")
+        text = fallback.read_page(page_bytes, page_num)
+        if text:
+            result.fallback_pages.append(page_num)
+        else:
+            self.console.print(f"  [yellow]⚠ Page {page_num} skipped[/] - {fallback.model} gave no text either")
+        return text
+
     # ---- Whole PDF ---------------------------------------------------------
+
+    def artifact_context(self) -> Dict[str, Any]:
+        """What this run sends, as the sidecar records it and a re-run compares it."""
+        config = self.generation_config
+        if hasattr(config, "model_dump"):
+            config = config.model_dump(mode="json", exclude_none=True)
+        elif not isinstance(config, dict):  # ClaudePageProcessor's request settings are a dict
+            config = str(config)
+        return {"pipeline": "gemini-pages-v2", "model_key": self.model_key, "model_id": self.model_name,
+                "configuration": config,
+                "user_prompt": self.policy.user_prompt, "media_resolution": self.policy.media_resolution}
+
+    def is_current(self, pdf_path: Path, output_file: Path) -> bool:
+        """True when *output_file* is this PDF's complete text under these settings."""
+        return artifact_matches(output_file, self.artifact_context(), sha256_file(pdf_path))
 
     def process_pdf(
         self,
@@ -382,7 +452,7 @@ class GeminiPageProcessor:
         for page_idx in range(total_pages):
             page_num = page_idx + 1
             try:
-                text = self.process_page(page_source.page_bytes(page_idx), page_num)
+                text = self._read_page(page_source.page_bytes(page_idx), page_num, result)
                 if text and is_blank_page(text):
                     pages.append((page_num, ""))
                     result.successful_pages += 1
@@ -403,8 +473,8 @@ class GeminiPageProcessor:
                     f"pages, {remaining} remaining — stopping early"
                 )
                 self.logger.error(
-                    "Quota exhausted during %s at page %d. %d pages completed, %d remaining.",
-                    pdf_path.name, page_num, result.successful_pages, remaining,
+                    "Stopped during %s at page %d (%d pages completed, %d remaining): %s",
+                    pdf_path.name, page_num, result.successful_pages, remaining, exc,
                 )
                 result.quota_exhausted = True
                 break
@@ -421,21 +491,17 @@ class GeminiPageProcessor:
 
         if pages:
             complete = (result.successful_pages == total_pages and not result.truncated_pages
-                        and not result.quota_exhausted)
+                        and not result.fallback_pages and not result.quota_exhausted)
             destination = output_file if complete else output_file.parent / "partial" / output_file.name
             atomic_write_text(destination, _join_pages(pages))
-            config = self.generation_config
-            if hasattr(config, "model_dump"):
-                config = config.model_dump(mode="json", exclude_none=True)
-            elif not isinstance(config, dict):  # ClaudePageProcessor's request settings are a dict
-                config = str(config)
-            context = {"pipeline": "gemini-pages-v2", "model_key": self.model_key, "model_id": self.model_name,
-                       "configuration": config,
-                       "user_prompt": self.policy.user_prompt, "media_resolution": self.policy.media_resolution}
-            commit_artifact(destination, context=context, source_sha256=source_hash, complete=complete,
-                            details={"total_pages": total_pages, "successful_pages": result.successful_pages,
-                                     "failed_pages": result.failed_pages, "truncated_pages": result.truncated_pages,
-                                     "blank_pages": result.blank_pages})
+            details = {"total_pages": total_pages, "successful_pages": result.successful_pages,
+                       "failed_pages": result.failed_pages, "truncated_pages": result.truncated_pages,
+                       "blank_pages": result.blank_pages}
+            if result.fallback_pages:
+                details["fallback_model"] = self.policy.fallback.model
+                details["fallback_pages"] = result.fallback_pages
+            commit_artifact(destination, context=self.artifact_context(), source_sha256=source_hash,
+                            complete=complete, details=details)
             result.output_file = destination
             result.output_size = destination.stat().st_size
 
@@ -454,10 +520,10 @@ class GeminiPageProcessor:
         if result.quota_exhausted and result.successful_pages:
             self.console.print(
                 f"  [yellow]⚠[/] {result.successful_pages}/{result.total_pages} pages "
-                f"(quota exhausted, partial results saved)"
+                f"(stopped early, partial results saved)"
             )
         elif result.quota_exhausted:
-            self.console.print("  [red]✗[/] Quota exhausted before any pages completed - no output file created")
+            self.console.print("  [red]✗[/] Stopped before any pages completed - no output file created")
         elif not result.successful_pages:
             self.console.print(f"  [red]✗[/] All {result.total_pages} pages failed - no output file created")
         elif result.failed_pages:
@@ -472,6 +538,11 @@ class GeminiPageProcessor:
             )
         if result.blank_pages:
             self.console.print(f"  [dim]Blank pages:[/] {result.blank_pages}")
+        if result.fallback_pages:
+            self.console.print(
+                f"  [yellow]⚠[/] Pages {result.fallback_pages} were read by {self.policy.fallback.model}: "
+                f"text kept in partial/, because an uploaded text records one model"
+            )
         if result.output_size:
             self.console.print(f"  [dim]Output size:[/] {result.output_size:,} bytes")
 
@@ -481,6 +552,9 @@ class GeminiPageProcessor:
         )
         if result.failed_pages:
             self.logger.warning("PDF %s: failed pages: %s", name, result.failed_pages)
+        if result.fallback_pages:
+            self.logger.warning("PDF %s: pages %s read by %s, text kept in partial/",
+                                name, result.fallback_pages, self.policy.fallback.model)
 
     def _log_error(self, error: Exception, context: str, page_num: Optional[int]) -> None:
         page_info = f" (page {page_num})" if page_num else ""
@@ -540,16 +614,26 @@ class BatchResult:
     """Outcome of a directory of PDFs."""
 
     results: List[PdfResult] = field(default_factory=list)
-    quota_exhausted: bool = False
+    #: What ended the batch early, for the caller to print: an exhausted quota,
+    #: or another model answering than the one asked for.
+    stop_error: Optional[QuotaExhaustedError] = None
     elapsed_seconds: float = 0.0
+
+    @property
+    def quota_exhausted(self) -> bool:
+        return self.stop_error is not None
 
     @property
     def processed(self) -> int:
         return sum(1 for r in self.results if r.ok)
 
     @property
+    def skipped(self) -> int:
+        return sum(1 for r in self.results if r.skipped)
+
+    @property
     def failed(self) -> int:
-        return len(self.results) - self.processed
+        return len(self.results) - self.processed - self.skipped
 
     @property
     def total_size_mb(self) -> float:
@@ -563,10 +647,13 @@ def process_pdf_batch(
     *,
     console: Optional[Console] = None,
     progress=None,
+    force: bool = False,
 ) -> BatchResult:
     """Run every PDF through *processor*, stopping the batch on quota exhaustion.
 
-    A single failing PDF must not abort the run; an exhausted quota must.
+    A single failing PDF must not abort the run; an exhausted quota must. A PDF
+    whose text is already complete under these settings is skipped, so a run
+    resumed after a stop pays only for what is left; *force* reads it again.
     """
     console = console or processor.console
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -578,18 +665,24 @@ def process_pdf_batch(
     for pdf_path in pdf_files:
         if progress and pdf_task is not None:
             progress.update(pdf_task, description=f"[cyan]Processing {pdf_path.name}...")
-        console.print()
-        console.rule(f"[bold]📄 {pdf_path.name}[/]")
-        console.print(f"  [dim]Size:[/] {pdf_path.stat().st_size / (1024 * 1024):.2f} MB")
+        output_file = output_dir / f"{pdf_path.stem}.txt"
 
         try:
-            batch.results.append(
-                processor.process_pdf(pdf_path, output_dir / f"{pdf_path.stem}.txt", progress=progress)
-            )
-        except QuotaExhaustedError:
-            batch.quota_exhausted = True
+            if not force and processor.is_current(pdf_path, output_file):
+                console.print(f"[dim]✓ {pdf_path.name}: already done, skipped[/]")
+                processor.logger.info("PDF %s: already done, skipped", pdf_path.name)
+                batch.results.append(
+                    PdfResult(pdf_path=pdf_path, total_pages=0, skipped=True, output_file=output_file)
+                )
+            else:
+                console.print()
+                console.rule(f"[bold]📄 {pdf_path.name}[/]")
+                console.print(f"  [dim]Size:[/] {pdf_path.stat().st_size / (1024 * 1024):.2f} MB")
+                batch.results.append(processor.process_pdf(pdf_path, output_file, progress=progress))
+        except QuotaExhaustedError as exc:
+            batch.stop_error = exc
             batch.results.append(PdfResult(pdf_path=pdf_path, total_pages=0, quota_exhausted=True))
-            processor.logger.error("Quota exhausted — aborting remaining PDFs.")
+            processor.logger.error("Aborting the remaining PDFs: %s", exc)
             break
         except Exception as exc:
             console.print(f"[red]✗[/] Failed to process {pdf_path.name}: {exc}")

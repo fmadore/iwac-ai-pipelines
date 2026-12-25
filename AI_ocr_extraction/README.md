@@ -24,6 +24,10 @@ python 02_gemini_ocr_processor.py   # Extract text (or use Mistral version)
 python 03_omeka_content_updater.py  # Update Omeka S items
 ```
 
+Step 02 skips a PDF whose text is already complete under the same model, prompt
+and settings, so running it again after a stop continues where it left off.
+`--force` reads everything again.
+
 Step 03 reads the OCR model from the `.artifact.json` sidecars step 02 wrote
 (recorded as an `iwac:ocrModel` annotation) and refuses a folder that mixes
 models. `--model` only cross-checks it. Preview first with `--dry-run`; skip the
@@ -48,7 +52,7 @@ Archival newspaper scans are dense enough for the difference to show.
 
 ### Mistral OCR
 
-Uses Mistral's dedicated Document AI endpoint with the pinned release `mistral-ocr-4-1` (from `common/mistral_ocr.py`, never the rolling `mistral-ocr-latest`: step 03 stamps the model into an `iwac:ocrModel` annotation, so a run must be able to name it). The whole PDF is sent in a **single call** — files over the 50 MB upload cap are split by page range and stitched back — and the model's Markdown output is normalised to plain text so `bibo:content` stays consistent with the Gemini path (no `#`, `**`, image placeholders, or table pipes). Optional `--rpm` throttling is available:
+Uses Mistral's dedicated Document AI endpoint with the pinned release `mistral-ocr-4-1` (from `common/mistral_ocr.py`, never the rolling `mistral-ocr-latest`: step 03 stamps the model into an `iwac:ocrModel` annotation, so a run must be able to name it). The whole PDF is sent in a **single call** — files over the 50 MB upload cap are split by page range and stitched back — and the model's Markdown output is normalised to plain text so `bibo:content` stays consistent with the Gemini path (no `#`, `**`, image placeholders, or table pipes). A table becomes one line per row, with a tab between cells. Optional `--rpm` throttling is available:
 
 ```bash
 python 02_mistral_ocr_processor.py          # whole batch, paid-tier speed
@@ -82,6 +86,13 @@ Gemma 4 is not offered: Google serves it on the Gemini API only on a free tier
 whose content it uses to improve its products, and its OpenRouter route cannot
 take PDF pages through this script.
 
+### Gemini through Vertex AI
+
+Set `GOOGLE_GENAI_USE_VERTEXAI=1` and `GOOGLE_CLOUD_PROJECT` to run the same
+Gemini models on a Google Cloud project instead of a `GEMINI_API_KEY`. The
+script prints the route it uses. Vertex AI has no Files API, so every page is
+sent inline, whatever its size. `.env.example` lists the variables.
+
 ## Output
 
 Extracted text is saved to `OCR_Results/` as `.txt` files, one per PDF. Files include page markers:
@@ -97,9 +108,12 @@ The first page carries no marker; every later page is introduced by
 `--- Page N ---`. Pages that yield no text contribute nothing, so a marker is
 never followed by a placeholder.
 
+A document with a page that failed, was cut off, or was read by another model is
+saved in `OCR_Results/partial/` instead, and step 03 does not upload it.
+
 ## Limitations
 
-**Copyright detection**: Gemini may refuse to process pages it identifies as copyrighted material (RECITATION error). The script logs these and continues; rerun the failed pages with another model.
+**Copyright detection**: Gemini may refuse to process pages it identifies as copyrighted material (RECITATION error). The script logs these, does not send them again, and continues with the next page. `--recitation-fallback mistral` has Mistral OCR read them (it needs `MISTRAL_API_KEY`). The document then stays in `partial/`, and its sidecar lists those pages: step 03 records one model per text, and this one has two. To upload a text, run the whole PDF through another model.
 
 **Column reading order**: Multi-column layouts are generally handled well, but unusual arrangements may produce out-of-order text.
 
@@ -135,12 +149,14 @@ Edit `ocr_system_prompt.md` to adjust extraction behaviour:
 
 | Problem | Solution |
 |---------|----------|
-| RECITATION errors | Rerun with another model (Gemini 4 Carbon or Claude Sonnet 5.5) |
+| RECITATION errors | Rerun with another model (Gemini 4 Carbon or Claude Sonnet 5.5), or see *Copyright detection* above |
+| A PDF is skipped | Its text is already complete under these settings; `--force` reads it again |
 | Empty output files | Check that the PDF is not corrupted or password-protected |
 | Page too large | Script auto-uploads large files; no action needed |
 | Out-of-order text | Adjust reading order rules in prompt |
 | API rate limits (transient) | Built-in retry with backoff handles this automatically |
-| Quota exhausted (daily limit) | Pipeline stops immediately and saves partial results; wait for reset or use `--rpm` to throttle |
+| Quota or credit exhausted | Pipeline stops immediately and saves partial results; run the same command again after the reset or top-up |
+| "Another model answered" | The provider answered with a different model than the one asked for, so nothing more is sent; choose a model it still serves |
 
 ## Rate Limiting
 

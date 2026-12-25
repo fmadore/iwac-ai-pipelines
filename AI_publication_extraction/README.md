@@ -64,7 +64,11 @@ this pipeline assigned:
 | `furniture` | running heads, folio numbers, image placeholders | ❌ |
 
 Nothing is discarded from the sidecar — `furniture` is recorded with its role so
-the decision stays auditable — but only the first two reach Omeka.
+the decision stays auditable — but only the first two reach Omeka. A note that
+says no more than `Id.` or `Ibid.` is kept, although it comes back word for word
+from page to page as a running head does.
+
+A table keeps its place in the page: one line per row, with a tab between cells.
 
 Because the apparatus is already separated there, the citation pass never has to
 guess where the bibliography starts — step 04 reads these files rather than

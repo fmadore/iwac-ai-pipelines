@@ -83,18 +83,20 @@ def parse_records(text: str) -> Tuple[int, ...]:
     return tuple(int(t) for t in (text or "").replace(",", " ").split())
 
 
-def load(path: Path = REGISTRY) -> List[Decision]:
+def load(path: Optional[Path] = None) -> List[Decision]:
+    path = path or REGISTRY
     if not path.exists():
         return []
-    with path.open(encoding="utf-8", newline="") as handle:
+    with path.open(encoding="utf-8-sig", newline="") as handle:  # Excel saves a BOM
         return [Decision(date=r["date"], action=r["action"], records=parse_records(r["records"]),
                          value=r.get("value") or "", status=r["status"], decided_by=r.get("decided_by") or "",
                          note=r.get("note") or "", source=r.get("source") or "")
                 for r in csv.DictReader(handle)]
 
 
-def append(decisions: Iterable[Decision], path: Path = REGISTRY) -> int:
+def append(decisions: Iterable[Decision], path: Optional[Path] = None) -> int:
     """Add decisions not already recorded (same action, records, value, status); return how many."""
+    path = path or REGISTRY
     known = {d.key for d in load(path)}
     fresh = []
     for decision in decisions:
@@ -152,10 +154,6 @@ def create_refusal(title: str, decisions: Sequence[Decision]) -> Optional[str]:
         if d.action == "create" and d.status == "rejected" and normalize_name(d.value) == folded:
             return f"record refused by the curator on {d.date}"
     return None
-
-
-def awaiting_deletion(record_id: int, decisions: Sequence[Decision]) -> bool:
-    return any(d.action == "delete" and d.status == "pending" and record_id in d.records for d in decisions)
 
 
 def pending(decisions: Sequence[Decision]) -> List[Decision]:
@@ -258,7 +256,7 @@ def record_refusals(plans: Sequence[Path], source: str, console: Console, *, dry
     """
     if dry_run:
         return 0
-    recorded = append([d for plan in plans for d in refusals_from_plan(plan, source)], path or REGISTRY)
+    recorded = append([d for plan in plans for d in refusals_from_plan(plan, source)], path)
     if recorded:
         console.print(f"{recorded} refusal(s) recorded in decisions.csv")
     return recorded

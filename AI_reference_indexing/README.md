@@ -56,6 +56,10 @@ Step 3 writes `*_potential_reconciliation_*.csv` with near-matches for unreconci
 
 Step 5 stamps every link it adds with an `iwac:nerModel` value annotation naming the model that proposed the keyword, so AI-assigned subjects can be told apart from hand-catalogued ones. The model is read from the checkpoint step 2 left beside its CSV; pass `--model` to override, or answer the prompt when no checkpoint is found. Links already on an item are never re-stamped.
 
+### What step 4 checks before creating
+
+Step 4 looks for each term among the titles and alternatives of every authority set, the unsorted stubs (12826) included, in the dry run too. One record of that name in the target set is mapped instead of created. A record of that name anywhere else, or two in the target set, is left for you to review, and the script exits 1. Pass the `newly_created_items_*.csv` it writes to step 5 with `--new-subject` or `--new-spatial`.
+
 ## Authority Item Sets
 
 When **creating** new authority items, the `--type` parameter routes to the correct item set, resource template, and resource class:

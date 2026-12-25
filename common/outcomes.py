@@ -24,7 +24,9 @@ def pool_until_quota(
     ``ServedModelMismatchError`` of a rerouted model — is not one item's
     failure: the jobs not yet started are cancelled, those already running
     finish and are yielded so what they saved is counted, and the error is
-    then raised.
+    then raised. Ctrl-C, or an exception in the caller's loop, cancels the
+    queue too: closing the pool waits for every job still in it, and each one
+    is a paid request.
 
     With ``stop_on_error`` every exception is treated that way — for a job
     whose ``fn`` records ordinary failures itself, so anything that escapes it
@@ -32,17 +34,23 @@ def pool_until_quota(
     """
     stop: Optional[BaseException] = None
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        futures = {pool.submit(fn, job): job for job in jobs}
-        for future in as_completed(futures):
-            if future.cancelled():
-                continue
-            error = future.exception()
-            if isinstance(error, QuotaExhaustedError) or (stop_on_error and error is not None):
-                if stop is None:
-                    stop = error
-                    for pending in futures:
-                        pending.cancel()
-                continue
-            yield futures[future], (None if error else future.result()), error
+        futures = {}
+        try:
+            for job in jobs:
+                futures[pool.submit(fn, job)] = job
+            for future in as_completed(futures):
+                if future.cancelled():
+                    continue
+                error = future.exception()
+                if isinstance(error, QuotaExhaustedError) or (stop_on_error and error is not None):
+                    if stop is None:
+                        stop = error
+                        for pending in futures:
+                            pending.cancel()
+                    continue
+                yield futures[future], (None if error else future.result()), error
+        finally:
+            for pending in futures:
+                pending.cancel()  # no effect on a job that has started
     if stop is not None:
         raise stop

@@ -41,7 +41,7 @@ The other two transcribers, when the default will not do:
 
 ```bash
 python 02_AI_transcribe_audio.py             # translation, Hausa segmentation, unlisted languages
-python 02b_AI_transcribe_audio_voxtral.py    # Voxtral, 3 h per request, no splitting
+python 02b_AI_transcribe_audio_voxtral.py    # Voxtral, each recording in one request
 python 03_omeka_transcription_updater.py   # Voxtral Transcribe 3 output is annotated like the rest
 ```
 
@@ -57,11 +57,11 @@ Or process local files by placing them in `Audio/` and running step 2.
 | **Timestamps** | Word-level (up to 8 h), JSON sidecar | Asked for in the prompt | Segment-level, JSON sidecar |
 | **Custom vocabulary** | Up to 1,000 terms (`--custom-vocabulary`) | Via prompt | None |
 | **Language selection** | 86 BCP-47 locales, validated locally | Via prompt (any language) | `--language` flag (en, fr, de, ha, sw) |
-| **Max audio length** | 15 min with diarization, 8 h without | Up to 9.5 h per request (Files API); 20-min segments by default | Up to 3 hours per request |
+| **Max audio length** | 15 min with diarization, 8 h without | Up to 9.5 h per request (Files API); 20-min segments by default | Depends on the model, see [Voxtral](#voxtral) |
 | **Audio splitting** | Automatic above the cap (15-min default) | Optional (`--split`, 20-min segments) | Not needed |
 | **Transcription modes** | Verbatim (default) or `--smart` | Multiple prompts (verbatim, translation, segmentation) | Single mode (verbatim) |
 | **Output files** | `.txt` + `.json` (word timings + language) | `.txt` only | `.txt` + `.json` (with timestamps) |
-| **Cost** | $1.25/1M audio in + $7.50/1M out (~$0.19/hour) | ~$0.50-15/hour depending on model | $0.003/min (~$0.18/hour) |
+| **Cost** | $1.25/1M audio in + $7.50/1M out (~$0.19/hour) | ~$0.50-15/hour depending on model | $0.004/min (~$0.24/hour) by default |
 
 **Use Gemini Transcribe 1** for transcription of French, Hausa, Arabic or
 English. It is the only route here that gives force-aligned word-level timings,
@@ -72,8 +72,8 @@ model to notice speaker changes.
 segmentation, a custom prompt, or a language `02c_` has no locale for — which,
 in this collection, is most of the local ones.
 
-**Use Voxtral** for a multi-speaker recording between 15 minutes and 3 hours
-that you want diarized without splitting.
+**Use Voxtral** for a multi-speaker recording over 15 minutes that you want
+diarized without splitting.
 
 ## Language coverage — read this before choosing `02c_`
 
@@ -148,8 +148,9 @@ The rate is the test, never the repeat count: dhikr, takbir and chanted
 responses repeat for real in this archive and run at a speaking rate. The
 marker is a gap, not a repair — what was said under the loop was never
 transcribed. Without diarization the body is the model's own text and is not
-collapsed. A near-empty stretch, on the other hand, is usually right: the
-model writes little where there is nothing to hear.
+collapsed: the loop stays in it, and the header (`Loops left in text`) and the
+sidecar (`loops_left_in_text`) say so. A near-empty stretch, on the other hand,
+is usually right: the model writes little where there is nothing to hear.
 
 ## Transcription Modes (Gemini only)
 
@@ -210,11 +211,15 @@ Use Flash-Lite for clean, single-speaker recordings on a budget, Flash or Hydrog
 
 ### Voxtral
 
-| Model | Max Duration | Diarization | Cost |
+| Model | Longest recording Mistral documents | Diarization | Cost |
 |-------|-------------|-------------|------|
-| `voxtral-mini-2602` | 3 hours | Yes (on by default) | $0.003/min |
+| `voxtral-small-transcribe-3-0` (default) | None given | Yes (on by default) | $0.004/min |
+| `voxtral-mini-transcribe-3-0` | 60 minutes | Yes (on by default) | $0.0035/min |
+| `voxtral-mini-2602` | About 3 hours | Yes (on by default) | $0.003/min |
 
-Supports 13 languages. Language can be auto-detected or specified explicitly.
+`--model` picks one. The first is the most accurate, the second cheaper for
+large batches, and the third the previous generation. Language can be
+auto-detected or specified explicitly.
 
 ## Long Audio Handling
 
@@ -268,7 +273,10 @@ and can be retried with `--resume`.
 
 ### Voxtral
 
-No splitting needed — Voxtral handles up to 3 hours per request natively.
+Nothing is split: each recording is one request. `02b_` warns when a recording
+is longer than Mistral documents for the model ([table above](#voxtral)), and
+over one hour for the default model, which has no documented length. Check then
+that the transcript reaches the end.
 
 ## Provenance
 
@@ -404,7 +412,7 @@ Two files are saved per transcription:
 
 ```
 Transcription of: interview_2024.mp3
-Generated using: Mistral voxtral-mini-2602
+Generated using: Mistral voxtral-small-transcribe-3-0
 Language: auto-detected
 Diarization: ON
 ==================================================
@@ -421,7 +429,7 @@ Thank you for having me. I'm happy to be here...
 ```json
 {
   "file": "interview_2024.mp3",
-  "model": "voxtral-mini-2602",
+  "model": "voxtral-small-transcribe-3-0",
   "text": "Welcome to today's interview...",
   "language": "en",
   "segments": [
@@ -456,7 +464,7 @@ Thank you for having me. I'm happy to be here...
 
 **Local languages on `02c_`**: Mooré, Dioula, Ewé, Kabyè and Dendi have no locale, and the API will not say so — see *Language coverage* above.
 
-**Provenance**: step 03 annotates only what it can name. `02c_` and `gemini-3.8-flash` output carries `iwac:transcriptionModel`; Voxtral output and anything produced through a rolling alias must be uploaded with `--no-model-annotation`, and its model then survives only in the on-disk transcript header. See *Provenance* above.
+**Provenance**: step 03 annotates only what it can name. `02c_`, pinned Gemini and Voxtral 3 output carries `iwac:transcriptionModel`; `voxtral-mini-2602` output and anything produced through a rolling alias must be uploaded with `--no-model-annotation`, and its model then survives only in the on-disk transcript header. See *Provenance* above.
 
 ## Requirements
 

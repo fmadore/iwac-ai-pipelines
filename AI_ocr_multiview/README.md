@@ -38,7 +38,8 @@ python 02_multiview_ocr.py --model gemini-4-neon --thinking-level low --approach
 ```
 
 `--approach both` writes `OCR_Results/<model>/comparison.md`. Outputs already
-current for the same PDF, model and prompts are reused; `--force` regenerates.
+current for the same PDF, model, prompts and thinking level are reused;
+`--force` regenerates.
 
 ## The support check
 

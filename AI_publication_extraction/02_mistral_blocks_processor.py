@@ -88,7 +88,10 @@ LOG_DIR = SCRIPT_DIR / "log"
 #: Bumped when the block→text rules or the sidecar's fields change, so
 #: ``--force`` is not the only way to tell an old sidecar from a current one.
 #: 2: block and page confidence, ``pages_billed``, ``low_confidence_pages``.
-SIDECAR_VERSION = 2
+#: 3: a table is in its block and in the text, where only its file name was;
+#: "Id." notes are kept. A finished document is not read again for this: to redo
+#: the ones it matters for, pass ``--force`` (see docs/PENDING.md).
+SIDECAR_VERSION = 3
 
 #: A page whose average confidence falls below this is listed in the sidecar's
 #: ``low_confidence_pages`` and counted in the run summary, as a page to read

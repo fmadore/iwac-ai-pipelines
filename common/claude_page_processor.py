@@ -23,8 +23,8 @@ What differs from the Gemini path:
   recorded as failed instead, like a Gemini RECITATION with no recovery.
 - **Retries are the SDK's.** It retries 408/409/429/5xx and connection errors
   with backoff; what is left after that fails the page. An exhausted credit
-  balance is a 400 on Anthropic, not a 429 or 402, and is matched by its
-  message so it stops the batch instead of failing every remaining page.
+  balance is a 400 on Anthropic, not a 429 or 402; ``is_quota_exhausted``
+  knows its message, so it stops the batch instead of failing every page left.
 
 Usage:
     client = build_claude_client(api_key)
@@ -49,6 +49,10 @@ LOGGER = logging.getLogger(__name__)
 #: Raw page bytes accepted per request. The API caps a request at 32 MB and
 #: base64 adds a third, so this leaves room for the prompt and the encoding.
 CLAUDE_INLINE_LIMIT_BYTES = 22 * 1024 * 1024
+
+#: The ``stop_reason`` values of an answer cut before its end: the output limit
+#: was reached, or the context window was.
+CLAUDE_CUT_OFF = ("max_tokens", "model_context_window_exceeded")
 
 
 def build_claude_client(
@@ -91,14 +95,6 @@ def claude_document_block(page_bytes: bytes) -> Dict[str, Any]:
     }
 
 
-def is_credit_exhausted(error: Exception) -> bool:
-    """True when the account can make no more requests until it is topped up."""
-    if is_quota_exhausted(error):
-        return True
-    return (getattr(error, "status_code", None) == 400
-            and "credit balance" in str(getattr(error, "message", error)).lower())
-
-
 class ClaudePageProcessor(GeminiPageProcessor):
     """Runs a PDF through Claude one page at a time."""
 
@@ -127,17 +123,17 @@ class ClaudePageProcessor(GeminiPageProcessor):
             self.logger.warning("Page %d: refusal (%s)", page_num, category)
             return None
 
-        if reason == "max_tokens":
+        if reason in CLAUDE_CUT_OFF:
             if text:
                 self.console.print(
-                    f"  [yellow]⚠ Page {page_num} truncated[/] - output exceeded max tokens (partial text saved)"
+                    f"  [yellow]⚠ Page {page_num} truncated[/] - {reason} (partial text saved)"
                 )
                 self.logger.warning(
-                    "Page %d: max_tokens — truncated but %d chars recovered", page_num, len(text)
+                    "Page %d: %s — truncated but %d chars recovered", page_num, reason, len(text)
                 )
                 return text + TRUNCATION_MARKER
-            self.console.print(f"  [red]✗ Page {page_num}[/] - max_tokens with no recoverable text")
-            self.logger.error("Page %d: max_tokens but no text could be extracted", page_num)
+            self.console.print(f"  [red]✗ Page {page_num}[/] - {reason} with no recoverable text")
+            self.logger.error("Page %d: %s but no text could be extracted", page_num, reason)
             return None
 
         if not text:
@@ -162,7 +158,7 @@ class ClaudePageProcessor(GeminiPageProcessor):
         except QuotaExhaustedError:
             raise
         except anthropic.APIStatusError as exc:
-            if is_credit_exhausted(exc):
+            if is_quota_exhausted(exc):
                 raise QuotaExhaustedError(str(exc)) from exc
             self._log_error(exc, "Claude page processing", page_num)
             return None

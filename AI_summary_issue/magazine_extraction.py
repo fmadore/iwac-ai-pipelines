@@ -16,6 +16,9 @@ Everything the Gemini (02_AI_generate_summaries_issue.py) and Mistral
 - Cache lifecycle: the per-page ``page_*.json`` cache is deleted only AFTER
   step 2 has successfully written the final index, so a failed consolidation
   never forces re-paying the per-page API cost on the next run
+- Resuming: a magazine whose finished index came from the same PDF, models and
+  prompts is skipped (:func:`index_is_current`), so a run that stopped early
+  is finished by the same command without paying again for what it had done
 - Error accounting: pages that fail extraction become explicit placeholders;
   when more than ``ERROR_RATE_THRESHOLD`` of pages failed, step 2 is skipped
   entirely (cache kept) instead of silently polluting the final TOC
@@ -32,7 +35,7 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import Callable, List, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 from pydantic import BaseModel, Field
 
@@ -50,14 +53,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-from common.pdf_utils import PdfPageSource  # noqa: E402,F401  (re-exported for the 02_ scripts)
+from common.console_utils import stop_panel  # noqa: E402
+from common.pdf_utils import PdfPageSource, get_pdf_page_count  # noqa: E402,F401  (re-exported for the 02_ scripts)
 from common.llm_provider import (  # noqa: E402
     BaseLLMClient,
     LLMConfig,
     ModelOption,
     build_llm_client,
 )
-from common.rate_limiter import QuotaExhaustedError, is_quota_exhausted  # noqa: E402
+from common.rate_limiter import QuotaExhaustedError  # noqa: E402
 from common.retry import retry_with_backoff  # noqa: E402
 
 # Shared console — the provider scripts import this so the whole pipeline
@@ -122,16 +126,11 @@ def build_text_consolidator(
 
     @retry_with_backoff(max_retries=3, base_delay=2.0)
     def consolidate(system_prompt: str, extracted_json: str) -> Optional[MagazineIndex]:
-        try:
-            return client.generate_structured(
-                system_prompt,
-                f"Consolidez les articles extraits ci-dessous:\n\n{extracted_json}",
-                MagazineIndex,
-            )
-        except Exception as exc:
-            if is_quota_exhausted(exc):
-                raise QuotaExhaustedError(str(exc)) from exc
-            raise
+        return client.generate_structured(
+            system_prompt,
+            f"Consolidez les articles extraits ci-dessous:\n\n{extracted_json}",
+            MagazineIndex,
+        )
 
     return consolidate
 
@@ -395,12 +394,12 @@ def run_step1(
                     all_markdown.append(format_extraction_to_markdown(placeholder))
                     error_count += 1
 
-            except QuotaExhaustedError:
+            except QuotaExhaustedError as e:
                 console.print(
-                    f"[red]✗ Quota exhausted at page {page_num}/{total_pages}[/] — stopping. "
+                    f"[red]✗ Stopped at page {page_num}/{total_pages}.[/] "
                     f"Processed pages remain cached in [dim]{step1_dir}[/] for resumption."
                 )
-                logging.error(f"Quota exhausted during step 1 at page {page_num}/{total_pages} of {magazine_id}.")
+                logging.error(f"Stopped at page {page_num}/{total_pages} of {magazine_id}: {e}")
                 raise
 
             except Exception as e:
@@ -510,6 +509,34 @@ def run_step2(
         raise
 
 
+def extraction_context(
+    source_path: Optional[Path], total_pages: int, step1_model: str, step2_model: str,
+) -> Dict[str, Any]:
+    """What an index depends on: change any of it and the pages are read again."""
+    from common.checkpoint import sha256_file, sha256_text
+    return {"pipeline": "magazine-v2", "source_sha256": sha256_file(source_path) if source_path else None,
+            "extraction_model": step1_model, "consolidation_model": step2_model,
+            "prompt_sha256": sha256_text(load_extraction_prompt()),
+            "consolidation_prompt_sha256": sha256_text(load_consolidation_prompt()),
+            "schema": PageExtraction.model_json_schema(), "total_pages": total_pages}
+
+
+def index_is_current(
+    pdf_path: Path, output_dir: Path, magazine_id: str, *, step1_model: str, step2_model: ModelOption,
+) -> bool:
+    """True when this PDF's complete index was already made by these models and prompts."""
+    from common.artifacts import artifact_matches, manifest_path
+    final_json = output_dir / f"{magazine_id}_final_index.json"
+    if not manifest_path(final_json).is_file():  # nothing to compare; leave the PDF closed
+        return False
+    context = extraction_context(pdf_path, get_pdf_page_count(pdf_path), step1_model, step2_model.model)
+    return artifact_matches(
+        final_json,
+        {**context, "model_key": step2_model.key, "model_id": step2_model.model},
+        context["source_sha256"],
+    )
+
+
 def run_extraction_pipeline(
     *,
     extract_page: Callable[[int], Optional[PageExtraction]],
@@ -522,6 +549,7 @@ def run_extraction_pipeline(
     schema_note: str,
     source_path: Optional[Path] = None,
     model_key: Optional[str] = None,
+    force: bool = False,
 ) -> Path:
     """Run both steps for one magazine and manage the cache lifecycle.
 
@@ -532,24 +560,26 @@ def run_extraction_pipeline(
       per-page cache stays intact so a re-run only retries the failed pages.
     - The per-page cache is deleted only AFTER step 2 has successfully
       written the final index.
+    - Pages cached by another model or prompt stop the magazine; *force*
+      discards them and reads every page again.
 
     Returns:
         Path to the final markdown index file.
     """
-    from common.checkpoint import JsonCheckpoint, sha256_file, sha256_text, CheckpointMismatch
+    from common.checkpoint import JsonCheckpoint, sha256_text, CheckpointMismatch
     from common.artifacts import invalidate_artifact, commit_artifact
     final_json = output_dir / f"{magazine_id}_final_index.json"
-    invalidate_artifact(final_json)
     cache_dir = step1_cache_dir(output_dir)
     checkpoint_path = cache_dir / "context.json"
-    context = {"pipeline": "magazine-v2", "source_sha256": sha256_file(source_path) if source_path else None,
-               "extraction_model": step1_model_label, "consolidation_model": step2_model_label,
-               "prompt_sha256": sha256_text(load_extraction_prompt()),
-               "consolidation_prompt_sha256": sha256_text(load_consolidation_prompt()),
-               "schema": PageExtraction.model_json_schema(), "total_pages": total_pages}
-    if list(cache_dir.glob("page_*.json")) and not checkpoint_path.exists():
-        raise CheckpointMismatch(f"Legacy page cache at {cache_dir}; move it aside before regenerating")
+    context = extraction_context(source_path, total_pages, step1_model_label, step2_model_label)
+    if force:
+        cleanup_step1_cache(output_dir)
+    elif list(cache_dir.glob("page_*.json")) and not checkpoint_path.exists():
+        raise CheckpointMismatch(
+            f"Legacy page cache at {cache_dir}; move it aside, or use --force to discard it")
     JsonCheckpoint.open(checkpoint_path, context)
+    # Only now: a run refused above has replaced nothing, so the index it found stays valid.
+    invalidate_artifact(final_json)
     _step1_file, extractions, error_count = run_step1(
         extract_page,
         total_pages=total_pages,
@@ -611,13 +641,16 @@ def run_magazine_batch(
     script_dir: Path,
     intro_panel: Panel,
     api_key_env: Union[str, Sequence[str]],
+    step1_model: str,
+    step2_model: ModelOption,
+    force: bool = False,
 ) -> int:
     """Drive a whole directory of magazine PDFs through *process_magazine*.
 
     The Gemini and Mistral scripts had a byte-for-byte copy of this loop apart
     from the banner text and the environment variable name: verify the key,
-    list the PDFs, run each one, stop the batch on quota exhaustion but not on
-    a single bad PDF, then print the tally.
+    list the PDFs, run each one that is not finished yet, stop the batch on
+    quota exhaustion but not on a single bad PDF, then print the tally.
 
     Args:
         process_magazine: Called as ``(pdf_path, output_dir, magazine_id)``.
@@ -625,6 +658,9 @@ def run_magazine_batch(
         intro_panel: Provider-specific welcome banner.
         api_key_env: Environment variable(s) that must be set, for example
             ``("GEMINI_API_KEY", "OPENROUTER_API_KEY")``.
+        step1_model: Model id that reads the pages.
+        step2_model: Model that consolidates them.
+        force: Redo magazines whose index is already current.
 
     Returns:
         Process exit code — 0 when every PDF succeeded.
@@ -655,6 +691,7 @@ def run_magazine_batch(
     console.print()
 
     success_count = 0
+    skipped_count = 0
     error_count = 0
 
     for index, pdf_path in enumerate(pdf_files, 1):
@@ -665,20 +702,20 @@ def run_magazine_batch(
         output_dir = Path(script_dir) / "Magazine_Extractions" / magazine_id
 
         try:
+            if not force and index_is_current(
+                pdf_path, output_dir, magazine_id, step1_model=step1_model, step2_model=step2_model
+            ):
+                skipped_count += 1
+                console.print(f"[dim]↺ {pdf_path.name}: already done, skipped (--force to redo it)[/]")
+                logging.info(f"{pdf_path.name}: already done, skipped")
+                continue
             process_magazine(pdf_path, output_dir, magazine_id)
             success_count += 1
             console.print(f"\n[green]✓[/] PDF {index}/{len(pdf_files)} completed: [bold]{pdf_path.name}[/]")
-        except QuotaExhaustedError:
+        except QuotaExhaustedError as exc:
             error_count += 1
-            console.print(Panel(
-                "[red bold]API quota exhausted — stopping all processing.[/]\n"
-                "Partial results have been saved (processed pages are cached\n"
-                "in step1_page_extractions/ and will be reused on the next run).\n"
-                "Wait for your quota to reset or upgrade your plan.",
-                title="Quota Exhausted",
-                border_style="red",
-            ))
-            logging.error("Quota exhausted — aborting remaining PDFs.")
+            console.print(stop_panel(exc))
+            logging.error(f"Stopped at {pdf_path.name}, remaining PDFs left out: {exc}")
             break
         except Exception as exc:
             # One bad PDF must not abort the batch.
@@ -691,10 +728,12 @@ def run_magazine_batch(
     summary_table.add_column("Status", style="bold")
     summary_table.add_column("Count", justify="right")
     summary_table.add_row("[green]✓ Processed[/]", str(success_count))
+    if skipped_count:
+        summary_table.add_row("[dim]↺ Already done[/]", str(skipped_count))
     if error_count:
         summary_table.add_row("[red]✗ Failed[/]", str(error_count))
     summary_table.add_row("[cyan]Total[/]", str(len(pdf_files)))
     console.print(summary_table)
 
-    logging.info(f"Pipeline completed: {success_count} success, {error_count} errors")
+    logging.info(f"Pipeline completed: {success_count} success, {skipped_count} already done, {error_count} errors")
     return 0 if error_count == 0 else 1

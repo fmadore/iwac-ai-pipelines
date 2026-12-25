@@ -50,9 +50,8 @@ from rich.console import Console
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.artifacts import artifact_matches, commit_artifact, invalidate_artifact, read_artifact
-from common.checkpoint import CheckpointMismatch
 from common.checkpoint import atomic_write_text, sha256_file
-from common.console_utils import count_table, key_value_table
+from common.console_utils import count_table, key_value_table, stop_panel
 from common.gemini_page_processor import GeminiPageProcessor, PagePolicy
 from common.gemini_utils import (
     INLINE_REQUEST_LIMIT_BYTES,
@@ -169,16 +168,6 @@ def merge_request(client, model: str, config, pdf_bytes: bytes, user_prompt: str
     return None
 
 
-def current_pages(pages_file: Path, source_hash: str, system_instruction: str) -> bool:
-    """True when a complete page reading of this PDF under this prompt exists."""
-    try:
-        payload = read_artifact(pages_file)
-    except CheckpointMismatch:
-        return False
-    sent = payload["context"].get("configuration", {}).get("system_instruction")
-    return payload["source_sha256"] == source_hash and sent == system_instruction
-
-
 def article_line(meta: dict) -> str:
     parts = [f"Article : « {meta.get('title', '')} »"]
     if meta.get("publication"):
@@ -270,7 +259,7 @@ def main() -> int:
             pages_file = out_root / "pages" / f"{key}.txt"
             console.rule(f"{key} — {meta.get('title', '')[:70]}")
 
-            if not args.force and current_pages(pages_file, source_hash, page_system):
+            if not args.force and page_processor.is_current(pdf_path, pages_file):
                 page_count, page_ok = len(PdfPageSource(pdf_path)), True
             else:
                 page_result = page_processor.process_pdf(pdf_path, pages_file)
@@ -323,7 +312,7 @@ def main() -> int:
                     }
             reports.append(report)
     except QuotaExhaustedError as exc:
-        console.print(f"[red]✗ {exc}[/] — stopping; finished items are saved.")
+        console.print(stop_panel(exc))
         failures += 1
 
     if reports:
