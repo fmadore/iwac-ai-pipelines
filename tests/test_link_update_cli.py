@@ -114,6 +114,15 @@ def test_new_item_mapping_is_case_folded_and_skips_incomplete_rows(tmp_path):
     assert load_newly_created_mapping(str(tmp_path / "absent.csv")) == {}
 
 
+def test_files_saved_from_excel_are_read_like_any_other(tmp_path, reconciled):
+    """Excel puts a byte-order mark before the first header, here the column that names the item."""
+    reconciled.write_text(reconciled.read_text(encoding="utf-8"), encoding="utf-8-sig")
+    assert [row["o:id"] for row in read_reconciled_rows(reconciled)] == ["1", "2"]
+    created = tmp_path / "newly_created_items_subject.csv"
+    created.write_text("term,o:id\nZakat,900\n", encoding="utf-8-sig")
+    assert load_newly_created_mapping(str(created)) == {"zakat": "900"}
+
+
 def test_dry_run_reads_but_never_writes_or_backs_up(tmp_path, reconciled, client):
     assert _run(tmp_path, "--dry-run", "--model", MODEL_KEY) == 0
     client.update_item.assert_not_called()

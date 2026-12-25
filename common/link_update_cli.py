@@ -76,7 +76,7 @@ def checked_versions(reconciled_csv: Path) -> List[Path]:
 def read_reconciled_rows(csv_path: Path | str) -> List[Dict[str, str]]:
     """Read a reconciliation export after validating that it names items."""
     csv.field_size_limit(10 * 1024 * 1024)  # sys.maxsize overflows C long on Windows
-    with Path(csv_path).open("r", encoding="utf-8", newline="") as handle:
+    with Path(csv_path).open("r", encoding="utf-8-sig", newline="") as handle:  # Excel saves a BOM
         reader = csv.DictReader(handle)
         if not reader.fieldnames:
             raise ValueError("CSV file is empty or header is missing")
@@ -91,7 +91,7 @@ def load_newly_created_mapping(csv_path: Optional[str]) -> Dict[str, str]:
     mapping: Dict[str, str] = {}
     if not csv_path or not Path(csv_path).exists():
         return mapping
-    with Path(csv_path).open("r", encoding="utf-8", newline="") as handle:
+    with Path(csv_path).open("r", encoding="utf-8-sig", newline="") as handle:
         for row in csv.DictReader(handle):
             term = (row.get("term") or "").strip()
             oid = (row.get("o:id") or "").strip()

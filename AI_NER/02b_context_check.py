@@ -253,7 +253,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     prompt = PROMPT_PATH.read_text(encoding="utf-8")
     country = checkpoint_country(source)
 
-    with input_path.open(encoding="utf-8") as handle:
+    with input_path.open(encoding="utf-8-sig") as handle:  # Excel saves a BOM
         reader = csv.DictReader(handle)
         fieldnames, rows = list(reader.fieldnames or []), list(reader)
     if args.limit:
