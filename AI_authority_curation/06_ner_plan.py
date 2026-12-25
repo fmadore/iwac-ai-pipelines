@@ -50,6 +50,7 @@ from rich.console import Console
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.console_utils import count_table  # noqa: E402
+from common.iwac_config import item_page_url  # noqa: E402
 from common.log_redaction import configure_logging  # noqa: E402
 from common.omeka_client import OmekaClient  # noqa: E402
 
@@ -68,8 +69,6 @@ import decision_log  # noqa: E402
 logger = logging.getLogger(__name__)
 console = Console()
 OUTPUT_DIR = Path(__file__).resolve().parent / "output"
-#: The numeric page form: it answers with a 301 to the record's ``iwac-`` URL.
-SITE = "https://islam.zmo.de/afrique_ouest/item/"
 #: "Pays": the category every country record is part of.
 COUNTRY_CATEGORY_ID = 15835
 
@@ -143,7 +142,7 @@ def alternative_rows(existing: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [{
         "approve": "" if needs_curator(r) or "match_not_offered" in (r.get("signalements") or "") else "yes",
         "status": "flagged" if needs_curator(r) else "ready",
-        "authority_id": r["id"], "title": r["titre actuel"], "url": SITE + str(r["id"]),
+        "authority_id": r["id"], "title": r["titre actuel"],
         "kind": r["type actuel"], "current_alternatives": r["alternatifs actuels"],
         "alternatives": r["alternatifs à ajouter"], "mentions": r["mentions"],
         "confidence": r.get("confiance") or "", "flags": r.get("signalements") or "",
@@ -157,10 +156,9 @@ def stub_rows(stubs: List[Dict[str, Any]], categories: Dict[str, int]) -> Tuple[
         kind = NER_KIND.get(r.get("classer comme") or "")
         theme = kind == "subjects"
         ready = bool(kind) and not needs_curator(r) and not theme
-        url = SITE + str(r["id"])
         sort.append({
             "approve": "yes" if ready else "", "status": "ready" if kind else "invalid",
-            "authority_id": r["id"], "current_title": r["titre actuel"], "url": url, "target": kind or "",
+            "authority_id": r["id"], "current_title": r["titre actuel"], "target": kind or "",
             "new_title": r.get("titre proposé") or "", "alternatives": r.get("alternatifs à ajouter") or "",
             "birth_year": "", "death_year": "",
             "problems": "a common theme: file only if the subject vocabulary should hold it" if theme else "",
@@ -170,7 +168,7 @@ def stub_rows(stubs: List[Dict[str, Any]], categories: Dict[str, int]) -> Tuple[
         if text:
             descriptions.append({
                 "approve": "yes" if ready else "", "status": "ready", "authority_id": r["id"],
-                "title": r.get("titre proposé") or r["titre actuel"], "url": url,
+                "title": r.get("titre proposé") or r["titre actuel"],
                 "description_fr": text, "description_en": "", "draft_fr": text, "draft_en": "",
                 "evidence": r.get("articles") or "", "problems": "", "note": "", "batch": "",
                 "model": REVIEWER_MODEL_KEY,
@@ -179,7 +177,7 @@ def stub_rows(stubs: List[Dict[str, Any]], categories: Dict[str, int]) -> Tuple[
         if role_id:
             roles.append({
                 "approve": "yes" if ready else "", "status": "ready", "authority_id": r["id"],
-                "title": r.get("titre proposé") or r["titre actuel"], "url": url, "role_id": role_id,
+                "title": r.get("titre proposé") or r["titre actuel"], "role_id": role_id,
                 "role_title": r["catégorie"], "new_role": "", "evidence": r.get("articles") or "",
                 "problems": "", "batch": "", "model": REVIEWER_MODEL_KEY,
             })
@@ -190,10 +188,19 @@ def examine_rows(pairs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """The reviewers' duplicate remarks as they were made, for the curator to
     examine. Not a merge plan: no survivor, no approval column."""
     return [{
-        "record_a": p["id A"], "title_a": p["titre A"], "kind_a": p["type A"], "url_a": SITE + str(p["id A"]),
-        "record_b": p["id B"], "title_b": p["titre B"], "kind_b": p["type B"], "url_b": SITE + str(p["id B"]),
+        "record_a": p["id A"], "title_a": p["titre A"], "kind_a": p["type A"],
+        "record_b": p["id B"], "title_b": p["titre B"], "kind_b": p["type B"],
         "reviewer_note": p.get("note") or "",
     } for p in pairs]
+
+
+def add_page_urls(rows: Iterable[Dict[str, Any]], base_url: str) -> None:
+    """Link each row to its record, in place. The numeric page answers with a
+    301 to the record's ``iwac-`` URL, which the proposals do not carry."""
+    for row in rows:
+        for record, url in (("authority_id", "url"), ("record_a", "url_a"), ("record_b", "url_b")):
+            if row.get(record):
+                row[url] = item_page_url(base_url, row[record])
 
 
 def write_csv(path: Path, columns: List[str], rows: List[Dict[str, Any]]) -> None:
@@ -227,6 +234,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         "plan_roles.csv": (ROLE_COLUMNS, roles),
         "duplicates_to_examine.csv": (EXAMINE_COLUMNS, examine_rows(proposals["doublons"])),
     }
+    for _, rows in plans.values():
+        add_page_urls(rows, client.base_url)
     decisions = decision_log.load()
     refused = sum(decision_log.screen_plan(Path(name).stem, rows, decisions)
                   for name, (_, rows) in plans.items())

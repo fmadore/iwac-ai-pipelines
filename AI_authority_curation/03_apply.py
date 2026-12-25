@@ -53,6 +53,7 @@ from common.console_utils import count_table  # noqa: E402
 from common.iwac_config import (  # noqa: E402
     IWAC_NER_MODEL_PROPERTY_ID,
     model_annotation_value,
+    require_property_ids,
     resolve_property_ids,
 )
 from common.log_redaction import configure_logging  # noqa: E402
@@ -172,8 +173,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     client = OmekaClient.from_env()
-    description_pid = client.get_property_id("dcterms:description")
-    is_part_of_pid = client.get_property_id("dcterms:isPartOf")
+    try:
+        pids = require_property_ids(client, ("dcterms:description", "dcterms:isPartOf", "dcterms:identifier"))
+    except LookupError as exc:
+        console.print(f"[red]{exc}[/]")
+        return 1
     description_annotation = None
     if any(is_reviewer_text(r) for r in descriptions):
         try:
@@ -191,7 +195,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     link_annotation = model_annotation_value(client.base_url, REVIEWER_MODEL_KEY,
                                              IWAC_NER_MODEL_PROPERTY_ID, NER_MODEL_LABEL)
 
-    identifier_pid = client.get_property_id("dcterms:identifier")
     annotated = sum(is_reviewer_text(r) for r in descriptions)
     if not guard.confirm(
         console, action="Fill empty descriptions, add role links and Wikidata identifiers",
@@ -215,7 +218,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 continue
             stamp = is_reviewer_text(row)
             targets = [
-                PropertyTarget("dcterms:description", description_pid, "Description",
+                PropertyTarget("dcterms:description", pids["dcterms:description"], "Description",
                                annotation_term=DESCRIPTION_MODEL_TERM if stamp else None,
                                annotation_value=description_annotation if stamp else None,
                                language=lang)
@@ -250,7 +253,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 results.append({"action": "role", "authority_id": aid, "status": "not_found"})
                 continue
             count = value_count(item)
-            spec = ResourceLinkSpec("dcterms:isPartOf", is_part_of_pid, [role_id], "Is Part Of",
+            spec = ResourceLinkSpec("dcterms:isPartOf", pids["dcterms:isPartOf"], [role_id], "Is Part Of",
                                     annotation_term=LINK_MODEL_TERM if stamp else None,
                                     annotation_value=link_annotation if stamp else None)
             outcome = update_item_resource_links(client, aid, [spec], dry_run=guard.dry_run,
@@ -266,7 +269,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         for row in identifiers:
             aid, qid = int(row["authority_id"]), row["qid"].strip()
             results.append({"action": "wikidata", "authority_id": aid,
-                            "status": add_wikidata(client, aid, qid, identifier_pid, guard, sink)})
+                            "status": add_wikidata(client, aid, qid, pids["dcterms:identifier"], guard, sink)})
 
     stamp_time = datetime.now().strftime("%Y%m%dT%H%M%S")
     log_path = run_dir / f"applied_{'dryrun_' if guard.dry_run else ''}{stamp_time}.csv"

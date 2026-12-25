@@ -45,6 +45,7 @@ from common.iwac_config import (  # noqa: E402
     IWAC_NER_MODEL_PROPERTY_ID,
     item_api_url,
     model_annotation_value,
+    require_property_ids,
     resolve_property_ids,
 )
 from common.log_redaction import configure_logging  # noqa: E402
@@ -155,7 +156,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     guard = WriteGuard.from_args(args, default_backup_dir=args.run / "backups")
     client = OmekaClient.from_env()
-    props = {term: client.get_property_id(term) for term in TERMS}
+    props = require_property_ids(client, TERMS)
     props[DESCRIPTION_MODEL_TERM] = resolve_property_ids(client, [DESCRIPTION_MODEL_TERM])[DESCRIPTION_MODEL_TERM]
     description_annotation = model_annotation_value(client.base_url, REVIEWER_MODEL_KEY,
                                                     props[DESCRIPTION_MODEL_TERM], DESCRIPTION_MODEL_LABEL)

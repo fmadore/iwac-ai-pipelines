@@ -46,7 +46,7 @@ from rich.console import Console
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from common.console_utils import count_table  # noqa: E402
-from common.iwac_config import AUTHORITY_RECORD_TYPE_ITEM_ID  # noqa: E402
+from common.iwac_config import AUTHORITY_RECORD_TYPE_ITEM_ID, require_property_ids  # noqa: E402
 from common.log_redaction import configure_logging  # noqa: E402
 from common.omeka_client import OmekaClient  # noqa: E402
 from common.omeka_text_updater import open_backup  # noqa: E402
@@ -197,9 +197,12 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     guard = WriteGuard.from_args(args, default_backup_dir=run_dir / "backups")
     client = OmekaClient.from_env()
-    props = {term: client.get_property_id(term) for term in
-             ("dcterms:type", "dcterms:title", "dcterms:alternative", "foaf:birthday", "dcterms:date")}
-    topical_ids = {term: client.get_property_id(term) for term in TOPICAL_TERMS}
+    try:
+        props = require_property_ids(client, ("dcterms:type", "dcterms:title", "dcterms:alternative",
+                                              "foaf:birthday", "dcterms:date", *TOPICAL_TERMS))
+    except LookupError as exc:
+        console.print(f"[red]{exc}[/]")
+        return 1
     targets = sorted({r["target"] for r in usable})
     if not guard.confirm(console, action="File stubs into the authority sets", base_url=client.base_url,
                          item_count=len(usable),
@@ -226,7 +229,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 if KINDS[row["target"]].item_set_id not in sets:
                     results.append({"authority_id": aid, "target": row["target"], "status": "already moved"})
                     continue
-                links = relocate_links(client, aid, row["target"], topical_ids, guard.dry_run, sink)
+                links = relocate_links(client, aid, row["target"], props, guard.dry_run, sink)
                 status = ("already moved, links checked" if not links["link_failures"]
                           else "already moved, CHECK FAILED")
                 results.append({"authority_id": aid, "target": row["target"], "status": status, **links})
@@ -234,7 +237,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             original = copy.deepcopy(item)
             added = file_stub(item, row, props)
             if guard.dry_run:
-                links = relocate_links(client, aid, row["target"], topical_ids, True, None)
+                links = relocate_links(client, aid, row["target"], props, True, None)
                 results.append({"authority_id": aid, "target": row["target"], "status": "would_file",
                                 "values_added": added, **links})
                 continue
@@ -249,7 +252,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             ok = (kind.item_set_id in sets and UNSORTED_SET_ID not in sets
                   and value_count(after) == value_count(original) + added
                   and (not row.get("new_title") or after.get("o:title") == row["new_title"].strip()))
-            links = relocate_links(client, aid, row["target"], topical_ids, False, sink)
+            links = relocate_links(client, aid, row["target"], props, False, sink)
             ok = ok and not links["link_failures"]
             results.append({"authority_id": aid, "target": row["target"], "values_added": added, **links,
                             "status": "filed, verified" if ok else "filed, CHECK FAILED"})

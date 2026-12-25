@@ -40,10 +40,16 @@ class FakeClient:
     def get_item(self, item_id):
         return copy.deepcopy(self.items.get(item_id))
 
-    def get_items(self, **query):
+    def iter_items(self, **query):
         target = query["property[0][text]"]
-        return [{"o:id": i} for i, item in self.items.items()
-                if any(v.get("value_resource_id") == target for v in item.get("dcterms:subject", []))]
+        return ({"o:id": i} for i, item in self.items.items()
+                if any(v.get("value_resource_id") == target for v in item.get("dcterms:subject", [])))
+
+    def count_items(self, **query):
+        return len(list(self.iter_items(**query)))
+
+    def get_resource(self, url):
+        return []  # no item set or media links to it
 
     def update_item(self, item_id, payload):
         self.patched[item_id] = copy.deepcopy(payload)
@@ -60,7 +66,7 @@ def test_merge_keeps_both_identifiers_and_reports_the_url_that_dies():
     article = {"o:id": 3, "o:title": "Article", "dcterms:subject": [link(2)]}
     client = FakeClient({1: survivor, 2: loser, 3: article})
 
-    report = merge.merge_one(client, 1, 2, [3], 7, {"dcterms:subject": 3, "dcterms:spatial": 40},
+    report = merge.merge_one(client, 1, 2, {"dcterms:alternative": 17, "dcterms:subject": 3, "dcterms:spatial": 40},
                              WriteGuard(dry_run=False, assume_yes=True), None)
 
     assert report["survivor_iwac_id"] == "iwac-index-0000001"

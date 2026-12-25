@@ -123,9 +123,13 @@ the CHANGELOG tells the story, the registry is what scripts and agents check.
 - Both write steps take `--dry-run`, `--yes`, `--backup-dir` and `--no-backup`
   (`common/write_guard.py`), back up each item before its PATCH into
   `<run>/backups/`, and fetch every written item again to check it.
-- `04_merge.py` scans every property for links to the loser, four requests at
-  a time, and aborts a merge whose scan failed. No property of a repointed item
-  may name the survivor twice; the link the item already had is the one kept.
-  After the writes it searches every property again and reports each loser as
-  safe to delete only if nothing links to it any more. It never deletes.
+- `04_merge.py` searches for links to the loser through any property and aborts
+  a merge whose search failed or came back short. No property of a repointed
+  item may name the survivor twice; the link the item already had is the one
+  kept. After the writes it searches again and reports each loser as safe to
+  delete only if nothing links to it any more, item sets and media included:
+  it repoints items only, and lists the others for the curator, in the dry run
+  too. It never deletes.
+- A property ID that cannot be resolved stops `03`, `04`, `05` and `07` before
+  the confirmation: Omeka drops a value sent without one and still answers 200.
 - Quotations include non-public `bibo:content`; `output/` is gitignored.

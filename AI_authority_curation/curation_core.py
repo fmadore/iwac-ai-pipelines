@@ -17,6 +17,8 @@ from typing import Any, Dict, Iterable, List, Literal, Optional, Sequence, Set, 
 
 from pydantic import BaseModel, Field, ValidationError
 
+from common.iwac_config import UNSORTED_AUTHORITY_ITEM_SET_ID
+
 #: The registry key, authority key and API id of the only model whose verdicts
 #: are accepted. Annotating a description with item 125443 asserts that this
 #: exact model wrote it, so a verdict file naming anything else is refused.
@@ -46,7 +48,7 @@ class AuthorityKind:
 
 #: "Notices d'autorités à traiter": a private set of 3,012 title-only stubs
 #: (2026-10-17) waiting to be filed into one of the kinds below.
-UNSORTED_SET_ID = 12826
+UNSORTED_SET_ID = UNSORTED_AUTHORITY_ITEM_SET_ID
 SORT_TARGETS = ("persons", "organisations", "subjects", "places", "events")
 
 KINDS: Dict[str, AuthorityKind] = {

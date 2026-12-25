@@ -78,6 +78,7 @@ DCTERMS_SUBJECT_PROPERTY_ID = 3
 DCTERMS_TYPE_PROPERTY_ID = 8
 DCTERMS_IDENTIFIER_PROPERTY_ID = 10
 DCTERMS_LANGUAGE_PROPERTY_ID = 12
+DCTERMS_ALTERNATIVE_PROPERTY_ID = 17
 DCTERMS_TABLE_OF_CONTENTS_PROPERTY_ID = 18
 DCTERMS_SPATIAL_PROPERTY_ID = 40
 BIBO_CONTENT_PROPERTY_ID = 91
@@ -132,6 +133,10 @@ AUTHORITY_RECORD_TYPE_ITEM_ID = 67568
 #: Item set behind custom vocab 6, where the ``dcterms:language`` authority
 #: records live alongside the other "Notice d'autorité" items.
 AUTHORITY_ITEM_SET_ID = 267
+
+#: "Notices d'autorités à traiter": title-only stubs waiting for
+#: ``AI_authority_curation/05_sort.py`` to file them into an authority set.
+UNSORTED_AUTHORITY_ITEM_SET_ID = 12826
 
 #: ``dcterms:language`` links to an authority item whose title is a FRENCH
 #: language name — there is no ISO code anywhere in the record. This maps the
@@ -322,6 +327,24 @@ def resolve_property_ids(client, terms: Iterable[str]) -> Dict[str, int]:
             f"AI_sentiment_analysis/00_setup_properties.py."
         )
     return {term: available[term] for term in wanted}
+
+
+def require_property_ids(client, terms: Iterable[str]) -> Dict[str, int]:
+    """Resolve terms of any vocabulary, one request each, for a script about to write.
+
+    ``OmekaClient.get_property_id()`` answers ``None`` for an unknown term and
+    for a failed request alike, and Omeka drops a value sent with a null
+    property while answering 200. Resolve what a run needs here, before it
+    asks for confirmation.
+
+    Raises:
+        LookupError: naming every term that could not be resolved.
+    """
+    found = {term: client.get_property_id(term) for term in terms}
+    missing = [term for term, property_id in found.items() if property_id is None]
+    if missing:
+        raise LookupError(f"Could not resolve the property ID of {', '.join(missing)}: nothing was written.")
+    return found
 
 
 def item_api_url(base_url: str, item_id: int) -> str:

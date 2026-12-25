@@ -219,8 +219,8 @@ def test_authority_creation_journals_before_post_and_recovers_uncertain_result(t
     with pytest.raises(KeyboardInterrupt):
         authority.create_authority_items(client, rows, "subject", guard=WriteGuard())
     client.search_items_by_property.return_value = [{"o:id": 4}]
-    created, errors = authority.create_authority_items(client, rows, "subject", guard=WriteGuard())
-    assert created == [{"term": "Authority", "o:id": "4"}] and errors == 0
+    mapping, outcomes = authority.create_authority_items(client, rows, "subject", guard=WriteGuard())
+    assert mapping == [{"term": "Authority", "o:id": "4"}] and outcomes == {"existing": 1}
     assert client.create_item.call_count == 1
     assert len(list(tmp_path.glob("newly_created*.csv"))) == 2
 
