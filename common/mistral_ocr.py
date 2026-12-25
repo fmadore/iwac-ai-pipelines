@@ -19,11 +19,13 @@ as an annotation key; see ``iwac_config`` for that history.
 
 from __future__ import annotations
 
+import html
 import io
 import json
 import logging
 import re
 from dataclasses import dataclass, field
+from html.entities import html5
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -125,9 +127,18 @@ _TABLE_SEP_RE = re.compile(r"^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$")
 _MULTI_BLANK_RE = re.compile(r"\n{3,}")
 
 # HTML tables (``table_format="html"``) reach the plain-text path as markup.
-_HTML_ROW_END_RE = re.compile(r"</(?:tr|thead|tbody|table)\s*>", re.I)
+_HTML_ROW_END_RE = re.compile(r"</(?:tr|thead|tbody|caption|table)\s*>", re.I)
 _HTML_CELL_END_RE = re.compile(r"</(?:td|th)\s*>", re.I)
+_HTML_BREAK_RE = re.compile(r"<br\s*/?>|</(?:p|div|li)\s*>", re.I)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+#: An HTML entity, semicolon included. Without that condition the ``&copy`` in
+#: a printed ``?id=1&copy=2`` would become ``©``.
+_ENTITY_RE = re.compile(r"&(?:#\d+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);")
+
+#: Where a table stood in the page: ``[tbl-0.html](tbl-0.html)``. See
+#: :func:`inline_tables`.
+_TABLE_REF_RE = re.compile(r"\[(tbl-\d+\.\w+)\]\(\1\)")
 
 # Mistral OCR sometimes renders footnote superscripts / math as inline LaTeX
 # (e.g. ``$^{7}$``, ``XX$^{e}$``, ``$_{2}$``). Convert these to Unicode
@@ -150,12 +161,60 @@ def _delatex(match: "re.Match[str]") -> str:
 
 
 def _html_table_to_text(fragment: str) -> str:
-    """Flatten an HTML table to tab-separated rows, one row per line."""
-    text = _HTML_CELL_END_RE.sub("\t", fragment)
+    """Flatten an HTML table to tab-separated rows, one row per line.
+
+    A tab only ever separates two cells: whitespace inside a cell, line breaks
+    included, becomes one space. An empty cell keeps its place, so a table
+    whose first column has no heading still lines up.
+    """
+    text = _HTML_BREAK_RE.sub(" ", re.sub(r"\s+", " ", fragment))
+    text = _HTML_CELL_END_RE.sub("\t", text)
     text = _HTML_ROW_END_RE.sub("\n", text)
     text = _HTML_TAG_RE.sub("", text)
-    lines = [re.sub(r"[ \t]+", "\t", ln).strip("\t ") for ln in text.split("\n")]
-    return "\n".join(ln for ln in lines if ln)
+    rows = ["\t".join(" ".join(cell.split()) for cell in line.split("\t")) for line in text.split("\n")]
+    return "\n".join(row.rstrip("\t") for row in rows if row.strip())
+
+
+def _entity_to_text(match: "re.Match[str]") -> str:
+    """One HTML entity as the character it stands for; any space as a plain one."""
+    entity = match.group(0)
+    char = html.unescape(entity) if entity[1] == "#" else html5.get(entity[1:], entity)
+    return " " if char.isspace() else char
+
+
+def inline_tables(page: Dict[str, Any]) -> List[str]:
+    """Put a page's tables back where the endpoint left a reference to them.
+
+    With ``table_format`` set, a table is not in the page's Markdown: only
+    ``[tbl-0.html](tbl-0.html)`` is, and the markup is in ``page["tables"]``.
+    Read as an ordinary link, that reference left the words ``tbl-0.html`` in
+    the text and lost the table.
+
+    Changes *page* in place, Markdown and blocks alike. Returns the references
+    no table answers; they are removed from the text, so the caller has to
+    report them.
+    """
+    contents = {str(table.get("id")): table.get("content") or "" for table in page.get("tables") or []}
+    missing: List[str] = []
+
+    def table_for(match: "re.Match[str]") -> str:
+        table = contents.get(match.group(1))
+        if table:
+            return f"\n\n{table}\n\n"
+        if match.group(1) not in missing:
+            missing.append(match.group(1))
+        return ""
+
+    for holder, key in [(page, "markdown"), *((block, "content") for block in page.get("blocks") or [])]:
+        if holder.get(key):
+            holder[key] = _TABLE_REF_RE.sub(table_for, holder[key]).strip()
+    return missing
+
+
+def whole_page_markdown(page: Dict[str, Any]) -> str:
+    """A page's Markdown between its header and footer, which are returned apart."""
+    parts = ((page.get(key) or "").strip() for key in ("header", "markdown", "footer"))
+    return "\n\n".join(part for part in parts if part)
 
 
 def markdown_to_plain_text(md: str) -> str:
@@ -198,7 +257,7 @@ def markdown_to_plain_text(md: str) -> str:
         # Table content row -> tab-separated cells.
         stripped = line.strip()
         if stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 2:
-            cells = [c.strip() for c in stripped.strip("|").split("|")]
+            cells = [c.strip() for c in stripped[1:-1].split("|")]
             line = "\t".join(cells)
 
         out_lines.append(line)
@@ -213,19 +272,34 @@ def markdown_to_plain_text(md: str) -> str:
     text = _CODE_RE.sub(r"\1", text)
     text = _AUTOLINK_RE.sub(r"\1", text)   # unwrap <https://…> autolinks
     text = _INLINE_MATH_RE.sub(_delatex, text)  # $^{7}$ -> ⁷, XX$^{e}$ -> XXᵉ
+    text = _ENTITY_RE.sub(_entity_to_text, text)  # last: a decoded < or | is text, not markup
 
     # Normalise whitespace: trim trailing spaces, collapse 3+ blank lines.
     text = "\n".join(line.rstrip() for line in text.split("\n"))
     text = _MULTI_BLANK_RE.sub("\n\n", text)
 
-    return text.strip()
+    # A leading tab is the empty first cell of a table; every other space goes.
+    return text.rstrip().lstrip(" \n\xa0")
 
 
 # --- Block classification --------------------------------------------------
 
+#: A Roman numeral up to 89, as front matter is numbered. The grammar and the
+#: single case are what tell one from a word: any mix of the letters i, v, x,
+#: l, c, d and m also matches "Id." (idem), the shortest French footnote, and
+#: "Dim." and "Dix".
+_ROMAN = r"(?=[ivxl])(?:xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
+_FOLIO_DECORATION = r"[\s\-–—\[\]()|.,·*]*"
+
 #: A page number, with or without decoration: ``12``, ``- 12 -``, ``[iv]``.
 _PAGE_NUMBER_RE = re.compile(
-    r"^[\s\-–—\[\]()|.,·*]*[0-9ivxlcdmIVXLCDM]{1,7}[\s\-–—\[\]()|.,·*]*$"
+    rf"^{_FOLIO_DECORATION}(?:\d{{1,5}}|{_ROMAN}|{_ROMAN.upper()}){_FOLIO_DECORATION}$"
+)
+
+#: A note that only says "same source as above", with or without its number.
+#: It comes back word for word from page to page, as a running head does.
+_REPEATED_NOTE_RE = re.compile(
+    r"^\W*[\d⁰¹²³⁴-⁹]*\W*(?:id|idem|ibid|ibidem|(?:op|loc|art)\W+cit)\W*$", re.I
 )
 
 
@@ -268,7 +342,8 @@ def find_running_furniture(
 
     A running head is the same string on page after page; a footnote is unique
     to its page. So repetition — not position — is what separates furniture
-    from apparatus.
+    from apparatus. The exception is a note such as "Ibid.", which repeats and
+    is apparatus all the same.
 
     Only text shorter than *max_chars* is eligible, which is what keeps a
     numbered footnote out of this test even when digit-folding makes several of
@@ -290,6 +365,8 @@ def find_running_furniture(
                 continue
             content = (block.get("content") or "").strip()
             if not content or len(content) > max_chars or is_page_number(content):
+                continue
+            if _REPEATED_NOTE_RE.match(content):
                 continue
             seen_here.add(_normalise_for_repeat(content))
         for key in seen_here:
@@ -622,12 +699,18 @@ class MistralOcrClient:
     # -- public ------------------------------------------------------------
 
     def process_page_bytes(self, pdf_bytes: bytes, name: str = "page.pdf") -> str:
-        """OCR a single-page PDF byte buffer and return normalised plain text."""
-        part = PdfPart(data=pdf_bytes, first_page_index=0, page_count=1)
-        pages, _ = self._process_part(part, name)
+        """OCR a single-page PDF byte buffer and return normalised plain text.
+
+        The header and footer are kept, whatever the page: the caller asks for
+        one page in place of another engine's, and that engine reads all of it.
+        """
+        pages, billed = self._process_part(PdfPart(pdf_bytes, 0, 1), name)
+        result = assemble_result(pages, [(0, 1)], model=self.model, pages_billed=billed)
+        for warning in result.warnings:
+            self.logger.warning("%s: %s", name, warning)
         return "\n\n".join(
-            text for p in pages if (text := markdown_to_plain_text(p.get("markdown") or ""))
-        ).strip()
+            text for page in result.pages if (text := markdown_to_plain_text(whole_page_markdown(page)))
+        )
 
     def process_pdf(self, pdf_path: Path) -> OcrResult:
         """OCR a whole PDF, splitting it first when it exceeds the upload cap."""
@@ -841,17 +924,25 @@ def assemble_result(
     """Stitch part pages into one result, refusing anything short of full coverage.
 
     *ranges* are the ``(first_page_index, page_count)`` of every part sent.
+    Every path to a text goes through here, so this is also where the tables
+    go back into their pages.
     """
     pages = sorted(pages, key=lambda p: p.get("index", 0))
     expected = [i for first, count in ranges for i in range(first, first + count)]
     if [page.get("index") for page in pages] != expected:
         raise RuntimeError("Incomplete OCR page coverage; refusing to publish a partial document")
+    warnings = list(warnings or [])
+    for page in pages:
+        lost = inline_tables(page)
+        if lost:
+            warnings.append(f"page {page['index'] + 1}: Mistral refers to {', '.join(lost)} "
+                            "but did not return it; that table is missing from the text")
     return OcrResult(
         pages=pages,
         model=model,
         pages_processed=len(pages),
         parts=len(ranges),
-        warnings=list(warnings or []),
+        warnings=warnings,
         pages_billed=pages_billed,
     )
 

@@ -87,6 +87,37 @@ def test_html_table_becomes_tab_separated():
     assert markdown_to_plain_text(html) == "Nom\tDate\nDIPAMA\t2008"
 
 
+def test_html_table_cells_keep_their_words_and_characters():
+    """Every space inside a cell used to become a tab, so one cell read as several."""
+    html = ("<table><tr><td>Ouagadougou (Burkina Faso)</td><td>12 500 &amp; 3</td></tr>"
+            "<tr><td>Pèlerins\n  du Hadj<br/>1990</td><td>1&nbsp;200</td></tr></table>")
+    assert markdown_to_plain_text(html) == (
+        "Ouagadougou (Burkina Faso)\t12 500 & 3\nPèlerins du Hadj 1990\t1 200"
+    )
+
+
+@pytest.mark.parametrize("table", [
+    "<table><tr><th></th><th>1990</th><th>1991</th></tr><tr><td>Imams</td><td>3</td><td>4</td></tr></table>",
+    "|| 1990 | 1991 |\n| --- | --- | --- |\n| Imams | 3 | 4 |",
+])
+def test_an_empty_first_cell_keeps_its_column(table):
+    assert markdown_to_plain_text(table) == "\t1990\t1991\nImams\t3\t4"
+
+
+def test_a_table_caption_is_a_line_of_its_own():
+    html = "Avant\n\n<table><caption>Tableau 1</caption><tr><td>a</td><td>b</td></tr></table>"
+    assert markdown_to_plain_text(html) == "Avant\n\nTableau 1\na\tb"
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("R&amp;D &lt;sic&gt; &#233;t&#xe9;", "R&D <sic> été"),
+    ("http://x.org/?id=1&copy=2&section=3", "http://x.org/?id=1&copy=2&section=3"),
+    ("&inconnu; &amp;lt;", "&inconnu; &lt;"),
+])
+def test_entities_are_decoded_once_and_only_when_complete(raw, expected):
+    assert markdown_to_plain_text(raw) == expected
+
+
 def test_empty_input_is_empty_output():
     assert markdown_to_plain_text("") == ""
     assert markdown_to_plain_text(None) == ""
@@ -95,9 +126,14 @@ def test_empty_input_is_empty_output():
 # --- page furniture --------------------------------------------------------
 
 
-@pytest.mark.parametrize("text", ["2", "- 12 -", "[iv]", "  33  ", "xiv"])
+@pytest.mark.parametrize("text", ["2", "- 12 -", "[iv]", "  33  ", "xiv", "XII", "lxxxix", "- ٣٤ -"])
 def test_folio_numbers_are_recognised(text):
     assert is_page_number(text)
+
+
+@pytest.mark.parametrize("text", ["Id.", "² Id.", "Ibid.", "Dim.", "Dix", "dix", "Mil", "MM.", "C.", "D.", "il", "12m"])
+def test_short_words_of_roman_letters_are_not_folio_numbers(text):
+    assert not is_page_number(text)
 
 
 @pytest.mark.parametrize(
@@ -134,6 +170,14 @@ def test_numbered_boilerplate_notes_survive():
     assert find_running_furniture(pages) == set()
     roles = {b.role for b in classify_blocks(pages) if b.type == "footer"}
     assert roles == {"apparatus"}
+
+
+@pytest.mark.parametrize("note", ["Id.", "¹ Ibid.", "1. Ibidem", "Op. cit."])
+def test_a_note_that_only_repeats_the_source_is_kept_on_every_page(note):
+    """It comes back word for word, as a running head does, and is apparatus."""
+    pages = [page(i, [block("header", "Issa CISSE"), block("footer", note)]) for i in range(10)]
+    assert find_running_furniture(pages) == {"issa cisse"}
+    assert {b.role for b in classify_blocks(pages) if b.type == "footer"} == {"apparatus"}
 
 
 def test_long_repeated_text_is_not_treated_as_a_running_head():
@@ -389,6 +433,51 @@ def test_batch_parts_are_stitched_with_source_page_numbers():
     assert render_plain_text(classify_blocks(doc.pages)).startswith("corps 0")
 
 
+TABLE = "<table><tr><th>Ville</th><th>Pèlerins</th></tr><tr><td>Bobo Dioulasso</td><td>120</td></tr></table>"
+
+
+def _table_body():
+    """A page as the endpoint returns it under ``table_format``: a reference, and the table apart."""
+    reference = "[tbl-0.html](tbl-0.html)"
+    body = _ocr_body(1)
+    body["pages"][0].update(
+        markdown=f"Avant\n\n{reference}\n\nAprès",
+        tables=[{"id": "tbl-0.html", "content": TABLE, "format": "html"}],
+        blocks=[block("text", "Avant"), {**block("table", reference), "table_id": "tbl-0.html"},
+                block("text", "Après")],
+    )
+    return body
+
+
+def _one_document_manifest():
+    return {"model": MISTRAL_OCR_MODEL, "documents": {"200": {"pdf": "200.pdf", "parts": [
+        {"custom_id": "200::1", "file_id": "f3", "first_page_index": 0, "page_count": 1}]}}}
+
+
+def test_a_table_replaces_its_reference_in_the_markdown_and_in_its_block():
+    """Read as an ordinary link, the reference left ``tbl-0.html`` in the text and lost the table."""
+    from common.mistral_ocr import assemble_batch_results
+
+    results, errors = assemble_batch_results(_one_document_manifest(), [_line("200::1", _table_body())])
+    assert errors == {}
+    (ocr_page,) = results["200"].pages
+    expected = "Avant\n\nVille\tPèlerins\nBobo Dioulasso\t120\n\nAprès"
+    assert markdown_to_plain_text(ocr_page["markdown"]) == expected
+    assert render_plain_text(classify_blocks([ocr_page])) == expected
+    assert results["200"].warnings == []
+
+
+def test_a_table_that_is_not_returned_is_reported_and_leaves_no_file_name():
+    from common.mistral_ocr import assemble_batch_results
+
+    body = _table_body()
+    body["pages"][0]["tables"] = []
+    results, _ = assemble_batch_results(_one_document_manifest(), [_line("200::1", body)])
+    (warning,) = results["200"].warnings
+    assert "page 1" in warning and "tbl-0.html" in warning
+    assert markdown_to_plain_text(results["200"].pages[0]["markdown"]) == "Avant\n\nAprès"
+
+
 def test_a_batch_answered_by_another_model_is_refused_whole():
     from common.mistral_ocr import assemble_batch_results
     from common.rate_limiter import ServedModelMismatchError
@@ -502,6 +591,17 @@ def test_a_reroute_to_another_model_stops_the_run_and_still_deletes_the_upload(m
         ocr._process_part(PdfPart(data=b"%PDF", first_page_index=0, page_count=1), "doc.pdf")
     assert len(ocr_api.documents) == 1  # not retried: a reroute is not transient
     assert files.deleted == ["file-1"]
+
+
+def test_a_single_page_keeps_its_header_its_footer_and_its_table(monkeypatch):
+    """It stands in for a page Gemini would have transcribed whole."""
+    ocr = _fake_ocr_client(monkeypatch, _FakeFiles())
+    served = {"index": 0, "header": "Sidwaya, 3 mai 1994", "markdown": "Corps\n\n[tbl-0.html](tbl-0.html)",
+              "footer": "(AIB)", "tables": [{"id": "tbl-0.html", "content": TABLE, "format": "html"}]}
+    monkeypatch.setattr(ocr, "_process_part", lambda part, name: ([served], 1))
+    assert ocr.process_page_bytes(b"%PDF") == (
+        "Sidwaya, 3 mai 1994\n\nCorps\n\nVille\tPèlerins\nBobo Dioulasso\t120\n\n(AIB)"
+    )
 
 
 def test_billed_pages_are_summed_and_unknown_when_any_part_is_silent():
