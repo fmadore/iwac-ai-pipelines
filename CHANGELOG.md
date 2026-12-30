@@ -9,6 +9,26 @@ the changelog tells stories.
 
 ## Unreleased
 
+### 2026-12-30 — 1,241 YouTube videos transcribed locally with Cohere Transcribe 2
+
+`bibo:content` written on 1,241 items of template 23, public, annotated
+`iwac:transcriptionModel` → Cohere Transcribe 2 (item 265641, created
+2026-12-29, key `cohere-transcribe-2`), through `AI_youtube_transcription/03`.
+All were read back and match.
+
+- The model ran in Kalamu 2.3.0 on the curator's machine, not through a script
+  of this repo. It was told every video is French: it detects no language and
+  writes fluent text over Mooré or Ewe.
+- Whisper large-v3 therefore transcribed the same audio, and a passage was kept
+  only where the two agree. The rest reads `[passage non transcrit : autre
+  langue ou inaudible]`, or `[passage en arabe non transcrit]` for Arabic.
+  Nobody listened to the videos. There are no speaker labels.
+- Recurring misreadings of a few names (CERFI, AEEMT, AEEMB, Saint Coran,
+  Bobo-Dioulasso…) were corrected by rule; other names stay approximate.
+- 471 videos have no transcript: 264 mostly not French or without agreement,
+  117 over 15 minutes in which four sample clips found no French, 81 with
+  almost no speech, 7 with only fragments, 2 that could not be downloaded.
+
 ### 2026-12-25 — Repository audit: lost text, wrong provenance, runs that did not stop
 
 Code and documentation only; nothing was written to Omeka. What still needs a

@@ -251,6 +251,9 @@ AI_MODEL_ITEMS: Dict[str, Dict] = {
         "item_id": 217973,
         "display_title": "Voxtral Mini Transcribe 3",
     },
+    # Created 2026-12-29. Run locally through Kalamu (Q4_K_M weights, CPU); no
+    # script here calls it, so ``03`` reads the key from the transcript header.
+    "cohere-transcribe-2": {"item_id": 265641, "display_title": "Cohere Transcribe 2"},
 }
 
 #: Superseded authority items — never annotate with these. Why each was
