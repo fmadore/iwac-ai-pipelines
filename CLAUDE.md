@@ -17,6 +17,13 @@ pytest tests/
 ruff check .
 ```
 
+Omeka credentials (`OMEKA_BASE_URL`, `OMEKA_KEY_IDENTITY`,
+`OMEKA_KEY_CREDENTIAL`) are Windows user environment variables on the curator's
+machine, not `.env` entries; `.env` is a fallback and never overrides them. An
+app started before they were set does not pass them on: load them from the user
+scope for the one command (`[Environment]::GetEnvironmentVariable(name, 'User')`
+in PowerShell), without printing them, rather than reporting them missing.
+
 The test suite is green on Windows and Linux; a red test is a real signal.
 
 ## Layout
